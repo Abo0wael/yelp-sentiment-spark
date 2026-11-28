@@ -1,0 +1,36 @@
+# credentials
+kaggle.json
+
+# data
+*.json
+*.parquet/
+*.parquet
+*.zip
+*.csv
+data/
+yelp/
+
+# python / jupyter
+__pycache__/
+.ipynb_checkpoints/
+*.pyc
+
+# os
+.DS_Store
+Thumbs.db
+
+# extra credentials
+.kaggle/
+.env
+.streamlit/secrets.toml
+
+# local environment and tools (recreated by scripts/setup_env.py)
+.venv/
+.tools/
+
+# team data and trained model from the shared Drive (Yelp licence: no redistribution)
+yelp_project/
+
+# local-only folders
+_backup_originals/
+.claude/
