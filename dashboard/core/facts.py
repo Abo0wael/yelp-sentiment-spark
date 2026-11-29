@@ -171,7 +171,7 @@ PHASES = [
         "status": "done",
     },
     {
-        "n": "04", "title": "Interactive dashboard", "notebook": "dashboard/",
+        "n": "04", "title": "Interactive dashboard", "notebook": "04_dashboard_data.ipynb · dashboard/ · 05_llm_comparison.ipynb",
         "body": "This application: sentiment by year, city and category, model results, and live "
                 "classification of new reviews.",
         "out": "Streamlit app",

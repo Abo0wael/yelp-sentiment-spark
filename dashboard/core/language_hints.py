@@ -107,4 +107,33 @@ def spark_input_warning(text: str, kept_letters: float) -> tuple[str, str] | Non
                 "This looks like Franco-Arabic (Arabic written in Latin letters and numbers). The Spark model was "
                 "trained on English Yelp reviews and does not know these words, so its answer may not be "
                 "accurate. Use the LLM mode for a better reading of Franco-Arabic.")
+    language = detect_language(text)
+    if language not in ("en", "unknown"):
+        name = LANGUAGE_NAMES.get(language, language)
+        return ("language",
+                f"Detected language: {name}. This model was trained on English reviews only, so this answer is "
+                "unreliable. Switch to the LLM mode for other languages or Franco-Arabic.")
     return None
+
+
+# Common languages, for the warning text (langdetect returns ISO codes).
+LANGUAGE_NAMES = {"fr": "French", "es": "Spanish", "de": "German", "it": "Italian", "pt": "Portuguese",
+                  "nl": "Dutch", "tr": "Turkish", "id": "Indonesian", "pl": "Polish", "ro": "Romanian",
+                  "sv": "Swedish", "da": "Danish", "no": "Norwegian", "fi": "Finnish", "ca": "Catalan"}
+
+
+def detect_language(text: str) -> str:
+    """ISO code of the text's language ('en', 'fr', ...) or 'unknown'.
+    langdetect is a small statistical detector; it is unreliable on very short texts, so those
+    (fewer than 4 words) return 'unknown' and get no warning. Its random seed is fixed so the
+    same text always gives the same answer. A language is only reported when langdetect is at
+    least 80% sure, so a slightly unusual English sentence does not trigger a false warning."""
+    if len(text.split()) < 4:
+        return "unknown"
+    try:
+        from langdetect import DetectorFactory, detect_langs
+        DetectorFactory.seed = 0
+        best = detect_langs(text)[0]
+        return best.lang if best.prob >= 0.80 else "unknown"
+    except Exception:          # package missing, or no letters to analyse
+        return "unknown"

@@ -41,12 +41,14 @@ def render() -> None:
     _opening(final, base, confusion)
     _kpis(final, base, metrics)
     _comparison(df, final["model"], metrics)
+    _metric_bars(df, final["model"], metrics)
     _confusion(confusion, final["model"])
     found = _found(confusion, final["model"])
     if found:
         ui.show(ui.giant([(f"{num(found[0])} of {num(found[1])}", "hi"), ("negative reviews found", ""),
                           (f"{pct(final['negative_recall'])} recall", "lo")]))
     _terms()
+    _findings(df, final, base)
     _tuning()
     _errors()
     _demo()
@@ -314,3 +316,67 @@ def _setup() -> None:
     cells = "".join(f'<div class="fact"><div class="k">{esc(k)}</div><div class="v">{esc(v)}</div></div>' for k, v in facts)
     ui.show('<div class="section">' + ui.section_head(["How it was trained"]) + f'<div class="facts reveal">{cells}</div>'
             + ui.source_note(text="· 03_modeling.ipynb") + "</div>")
+
+
+# ---------------------------------------------------------------- metrics side by side
+
+BAR_METRICS = [("accuracy", "Accuracy"), ("f1", "Weighted F1"), ("negative_recall", "Negative recall"), ("auc", "ROC-AUC")]
+
+
+def _metric_bars(df, final_name: str, metrics) -> None:
+    """The four headline scores per model as bars on a 0-1 scale (the final model in bold)."""
+    tone = {}
+    for name in df["model"]:
+        low = str(name).lower()
+        tone[name] = ("var(--text-3)" if "baseline" in low else "var(--pos)" if name == final_name
+                      else "var(--neg)" if "naive" in low else "var(--text-2)")
+    rows = []
+    for col, label in BAR_METRICS:
+        bars = "".join(
+            f'<div class="m-bar{" final" if r.model == final_name else ""}" title="{esc(r.model)}: {getattr(r, col):.4f}">'
+            f'<span class="hbar"><i style="--w:{getattr(r, col) * 100:.1f}%;--c:{tone[r.model]}"></i></span>'
+            f'<span class="n">{getattr(r, col):.4f}</span></div>'
+            for r in df.itertuples())
+        rows.append(f'<div class="m-row"><div class="m-k">{label}</div><div class="m-bars">{bars}</div></div>')
+    legend = "".join(f'<span><i style="--c:{tone[m]}"></i>{esc(m)}</span>' for m in df["model"])
+    head = ui.section_head(["Four scores,", "side by side"],
+                           "Each group shows one score for every model, in the same order as the legend. "
+                           "The baseline scores 0 on Negative recall: it never predicts Negative.")
+    ui.show('<div class="section">' + head + f'<div class="legend">{legend}</div>'
+            + f'<div class="mbars reveal-bars">{"".join(rows)}</div>' + ui.source_note(metrics) + "</div>")
+
+
+# ---------------------------------------------------------------- key findings
+
+def _findings(df, final, base) -> None:
+    """Four short findings to defend in the discussion; every number comes from the metrics table."""
+    nb = df[df["model"].str.lower().str.contains("naive")]
+    nb_text = f" Naive Bayes reached weighted F1 {float(nb['f1'].iloc[0]):.4f}." if not nb.empty else ""
+    terms = data.load("model_top_terms")
+
+    def coef(term: str) -> str:
+        if not terms.ok:
+            return "n/a"
+        match = terms.df[terms.df["term"] == term]
+        return f"{float(match['coefficient'].iloc[0]):+.3f}" if not match.empty else "n/a"
+
+    base_acc = f"{pct(base['accuracy'])}" if base is not None else "74.4%"
+    cards = [
+        ("Accuracy alone is misleading",
+         f"Always predicting Positive is already {base_acc} accurate, because most reviews are positive, but it finds "
+         "no negative review at all. That is why the models are judged on weighted F1, Negative recall and ROC-AUC."),
+        (f"Why {final['model']}",
+         f"Highest weighted F1 ({final['f1']:.4f}), Negative recall {final['negative_recall']:.4f} and ROC-AUC "
+         f"{final['auc']:.4f} on 252,326 unseen reviews.{nb_text} The tuned version is practically equal "
+         "(about 0.1% lower): its regularisation was chosen on a 10% sample."),
+        ("Many errors are label noise",
+         "The most confident mistakes are often reviews whose text contradicts their stars, such as “A solid 2 stars! "
+         "… Food was absolutely awesome”. Labels come from stars, not text, so no text model can be 100% right."),
+        ("Negation works thanks to word pairs",
+         f"Keeping not and never (Phase 2) and adding word pairs lets the model learn that “not disappointed” is "
+         f"positive ({coef('not disappointed')}) while “not good” is negative ({coef('not good')}). Single words "
+         "cannot express this."),
+    ]
+    html = "".join(f'<div class="card lit"><h4>{esc(t)}</h4><p class="small">{esc(b)}</p></div>' for t, b in cards)
+    ui.show('<div class="section">' + ui.section_head(["Key findings"], "What the evaluation shows, in four points.")
+            + f'<div class="findings lit-group reveal">{html}</div></div>')

@@ -1,0 +1,1 @@
+{"class":"org.apache.spark.ml.feature.NGram","timestamp":1795281170790,"sparkVersion":"4.0.5","uid":"NGram_ea13dc7d4387","paramMap":{"inputCol":"words","outputCol":"word_pairs","n":2},"defaultParamMap":{"outputCol":"NGram_ea13dc7d4387__output","n":2}}

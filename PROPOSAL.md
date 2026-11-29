@@ -11,8 +11,6 @@
 | 3 | `[Name]` | `[ID]` |
 | 4 | `[Name]` | `[ID]` |
 | 5 | `[Name]` | `[ID]` |
-| 6 | `[Name]` *(optional)* | `[ID]` |
-| 7 | `[Name]` *(optional)* | `[ID]` |
 
 ## Problem Statement
 Online reviews strongly affect which businesses customers choose, but platforms receive millions of them, far too many to read manually. We will build a system that **automatically classifies Yelp reviews as Positive or Negative** from their text, and use it to show how customer sentiment differs across years, cities and business categories. This helps businesses detect dissatisfaction early and helps analysts follow opinion trends at scale.

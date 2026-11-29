@@ -1,0 +1,1 @@
+{"class":"org.apache.spark.ml.feature.VectorAssembler","timestamp":1795281172650,"sparkVersion":"4.0.5","uid":"VectorAssembler_fa3f87d7bf4b","paramMap":{"inputCols":["word_counts","pair_counts"],"outputCol":"raw_features"},"defaultParamMap":{"handleInvalid":"error","outputCol":"VectorAssembler_fa3f87d7bf4b__output"}}

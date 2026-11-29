@@ -1,0 +1,85 @@
+{
+ "source": "Spark PipelineModel dashboard/assets/sentiment_model, pyspark 4.0.5",
+ "rows": [
+  {
+   "text": "The food was cold and the waiter was rude. Never coming back.",
+   "label": "Negative",
+   "p_positive": 0.019303657810938235
+  },
+  {
+   "text": "Absolutely loved it! Best tacos in town and super friendly staff.",
+   "label": "Positive",
+   "p_positive": 0.9818696453215197
+  },
+  {
+   "text": "The pizza was not good at all.",
+   "label": "Negative",
+   "p_positive": 0.2426711960382234
+  },
+  {
+   "text": "Not bad, actually. I would come back.",
+   "label": "Positive",
+   "p_positive": 0.534583438831626
+  },
+  {
+   "text": "Oh great, another hour of waiting for cold food. Just what I needed!",
+   "label": "Negative",
+   "p_positive": 0.15325512678622055
+  },
+  {
+   "text": "The food was cold and the waiter was rude.",
+   "label": "Negative",
+   "p_positive": 0.12919453867798703
+  },
+  {
+   "text": "Absolutely loved it, best tacos in town!",
+   "label": "Positive",
+   "p_positive": 0.9180572319218508
+  },
+  {
+   "text": "I didn't like it. We won't come back and I can't recommend it.",
+   "label": "Negative",
+   "p_positive": 0.1256299079665173
+  },
+  {
+   "text": "Don’t go: the waiter’s attitude was awful… see https://www.yelp.com/biz/abc and www.example.com",
+   "label": "Negative",
+   "p_positive": 0.1276616931227873
+  },
+  {
+   "text": "1st visit, 2nd floor, 3rd time, 10-ish minutes wait in St. Louis",
+   "label": "Negative",
+   "p_positive": 0.4049632309804285
+  },
+  {
+   "text": "Café “très bon” — naïve façade, but the crème brûlée was great!",
+   "label": "Negative",
+   "p_positive": 0.2123859688186457
+  },
+  {
+   "text": "NOT GOOD AT ALL\twaiter\nrude",
+   "label": "Negative",
+   "p_positive": 0.12833869991826408
+  },
+  {
+   "text": "el makan 7elw bas el service wehesh gedan w mesh hargaa tany",
+   "label": "Negative",
+   "p_positive": 0.3714573328663041
+  },
+  {
+   "text": "这家餐厅的菜很好吃，服务也很周到，下次还会再来。",
+   "label": "Negative",
+   "p_positive": 0.49127419787420545
+  },
+  {
+   "text": "الطعام كان باردا والخدمة سيئة جدا",
+   "label": "Negative",
+   "p_positive": 0.49127419787420545
+  },
+  {
+   "text": "",
+   "label": "Negative",
+   "p_positive": 0.49127419787420545
+  }
+ ]
+}

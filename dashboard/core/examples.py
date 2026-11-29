@@ -55,7 +55,22 @@ def reviews_summary() -> str | None:
 
 
 def random_review() -> tuple[str, str]:
-    """Return (text, provenance). Uses the real cleaned reviews when available."""
+    """Return (text, provenance). Order of preference:
+    1. the 500-review sample exported by 04_dashboard_data.ipynb (dashboard_data/v2/example_reviews,
+       kept locally only because of the Yelp licence), which carries the true label;
+    2. the full reviews_clean.parquet, when the shared folder is on this machine;
+    3. the Phase 3 demo sentences (always available, e.g. on the cloud)."""
+    sample = config.find("dashboard_data/v2/example_reviews")
+    if sample is not None:
+        try:
+            import pandas as pd
+
+            row = pd.read_parquet(sample).sample(1).iloc[0]
+            label = "Positive" if int(row["label"]) == 1 else "Negative"
+            return (str(row["text"]).strip(),
+                    f"Random Yelp review · {int(row['stars'])}★ · true label {label} · {row['city']}, {row['state']} {int(row['year'])}")
+        except Exception:
+            pass
     files = _review_files()
     if files:
         try:

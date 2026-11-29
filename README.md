@@ -13,8 +13,8 @@ Big Data project using **Apache Spark (PySpark)** and **NLP** to classify millio
 | 1. Proposal & Dataset | [`PROPOSAL.md`](PROPOSAL.md), `01_data_preparation.ipynb` | ✅ Done |
 | 2. Data Cleaning & Spark Processing | `02_spark_processing.ipynb` | ✅ Done |
 | 3. EDA & Machine Learning | EDA: `02_eda_preprocessing.ipynb` · Modeling: [`03_modeling.ipynb`](03_modeling.ipynb) | ✅ Done |
-| 4. Interactive Dashboard (Streamlit) | Interactive Streamlit dashboard + live review classifier | ⏳ To do |
-| 5. Report & Presentation | Final report + slides | ⏳ To do |
+| 4. Interactive Dashboard (Streamlit) | Data: `04_dashboard_data.ipynb` · App: [`dashboard/`](dashboard/) · LLM comparison: `05_llm_comparison.ipynb` · Deploy: [`DEPLOYMENT.md`](DEPLOYMENT.md) | ✅ Done |
+| 5. Report & Presentation | Final report + slides | ⏳ Next |
 
 ## Phase 1 Results
 
@@ -199,6 +199,75 @@ Word counts calculated on PySpark across sentiment classes:
 - Positive sentiment share declined gradually over the years from ~87–89% in early platform years (2005–2006) to ~70.6% in 2021.
 - **Figure:** `figures/03_reviews_per_year.png`
 
+## Phase 4: Dashboard ✅
+
+**Live demo:** _coming soon: the Streamlit Community Cloud URL goes here (see [`DEPLOYMENT.md`](DEPLOYMENT.md))._
+
+An interactive **Streamlit** dashboard ("The Meridian" design) with a **live review classifier**. Details, setup and a demo checklist: **[`dashboard/README.md`](dashboard/README.md)**.
+
+- **Spark does all the data work.**
+  - `04_dashboard_data.ipynb` (Colab, all 6.3M reviews) joins reviews with businesses, standardises city names ("St. Louis" / "St Louis" → "Saint Louis") and writes small pre-aggregated tables.
+  - The aggregated tables, the trained model and its exported weights ship in `dashboard/assets/` (3.3 MB).
+  - The dashboard only adds up these tables; it never reads raw reviews.
+- **Overview:**
+  - The data story: the 74.4% split, stars → labels, the yearly timeline, review length and a year-by-year state map.
+  - An **explorer with filters** (years, states, category): KPIs, reviews per year with positive share, positive share by state (minimum-reviews threshold), top cities, category comparison and star distribution.
+- **Model Results:** comparison table, metrics side by side, confusion matrix per model, the strongest words, key findings, cross-validation grid, error cases and the demo sentences.
+- **Try It Yourself, three modes:**
+  1. **Spark Model (English):**
+     - The saved `PipelineModel`, with P(positive) and the **words that influenced the decision** (coefficient × TF-IDF).
+     - Warns when a review is not English (other scripts, Franco-Arabic, other languages).
+  2. **LLM – Multilingual:**
+     - Groq API with a **fallback chain** `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3.8-27b`.
+     - Moves on only on a rate limit, a server error, a timeout or invalid JSON.
+     - Answers are cached for an hour.
+     - Shows language (including **Franco-Arabic / Arabizi**), translation, reasoning and **which model answered**.
+  3. **Compare Both:** the LLM runs first, then Spark reads the original text (English) or the LLM's English translation, and an Agree / Disagree banner shows the result.
+- **About:** the five phases, one sentence through the Spark pipeline, why Spark, data-quality checks, FAQ, **trained model vs LLM**, the LLM fallback, the team, and what this installation can see.
+- **Where the Spark model runs:**
+  - All processing and training were done with **Spark**.
+  - Locally, predictions run on the **Spark PipelineModel**.
+  - On a cloud server where Java/Spark cannot start, the app uses the **same model's exported weights** in pure Python (`scripts/export_model_weights.py`) and labels the engine honestly.
+  - A parity test proves identical answers on 216 texts (largest probability difference 3e-16).
+
+### Trained Spark model vs LLM (`05_llm_comparison.ipynb`)
+
+Same 200 reviews from the Phase 3 test set; one fixed LLM (`openai/gpt-oss-20b`, short prompt) for the whole evaluation.
+
+| | Spark model | LLM (`gpt-oss-20b`) |
+|---|---|---|
+| Accuracy / weighted F1 | 96.5% / 0.9651 | 99.5% / 0.9950 |
+| Negative recall | 0.9455 | 0.9818 |
+| Time per review | ≈ 10–20 ms (batch, laptop) | ≈ 477 ms (one API call) |
+| All 6.3M reviews | ≈ 23 hours sequential on one laptop; free, private | ≈ 35 days sequential; ≈ $337 on a paid plan (≈ 40 years on the free plan) |
+| Franco-Arabic (10 handmade reviews) | cannot read | 10 / 10 correct (dashboard model `gpt-oss-120b`) |
+
+- **What it means:** the LLM is more accurate on single difficult reviews, but the Spark model is the right tool at Big Data scale: fast, free, private, explainable.
+- **Caveats:**
+  - 200 reviews is a small sample, so the margin of error is about ±2 percentage points (95% confidence).
+  - The LLM may have seen public Yelp reviews during pre-training (possible data contamination).
+
+### Run locally
+
+```powershell
+conda activate yelp-dash                      # Python 3.11, see dashboard/README.md for the one-time setup
+streamlit run dashboard/app.py                # from the repository root  (or: python run_dashboard.py)
+```
+
+- **Address:** open <http://localhost:8501>.
+- **First Spark prediction:** takes 10–40 s while Java starts.
+- **LLM modes:** need a Groq key in `.streamlit/secrets.toml` (copy `.streamlit/secrets.toml.example`).
+
+### Screenshots
+
+Taken automatically at 1440 px by `dashboard/tests/ui_check.py`.
+
+| | |
+|---|---|
+| ![Overview](docs/screenshots/01_overview.png) **Overview**: the data story and the filterable explorer | ![Filtered overview](docs/screenshots/02_overview_filtered.png) **Overview, filtered**: 2015–2022, PA/FL/LA, Fast Food |
+| ![Model Results](docs/screenshots/03_model_results.png) **Model Results**: four models, one test set | ![Try It, Spark](docs/screenshots/10_spark_02_not_good.png) **Try It · Spark**: verdict and the words behind it |
+| ![Compare, Franco-Arabic](docs/screenshots/12_compare_07_franco.png) **Try It · Compare**: Franco-Arabic, Spark reads the LLM's translation | ![About](docs/screenshots/04_about.png) **About**: pipeline, trained model vs LLM, team |
+
 ## Getting the Data (for team members)
 
 The cleaned data is **not** stored in this repo (it is several GB). It lives on Google Drive in the shared `yelp_project` folder:
@@ -217,7 +286,8 @@ yelp_project/
     ├── length_stats/
     ├── model_metrics/             # metrics of the 4 models                                 (Phase 3)
     ├── model_confusion/           # confusion-matrix counts                                 (Phase 3)
-    └── model_top_terms/           # top 20 positive / negative terms                        (Phase 3)
+    ├── model_top_terms/           # top 20 positive / negative terms                        (Phase 3)
+    └── v2/                        # 12 tables: everything the Phase 4 dashboard reads      (Phase 4)
 ```
 
 1. Open the shared `yelp_project` folder link.
@@ -257,8 +327,11 @@ You do **not** need to re-run Phase 1 unless you want to rebuild the data from s
 | 1 | `01_data_preparation.ipynb` | Kaggle (needs your Kaggle API token) | `reviews_clean.parquet`, `business.parquet` |
 | 2 | `02_spark_processing.ipynb` | the two Parquet files | `models/preprocessing_pipeline/`, `dashboard_data/` |
 | 3 | `03_modeling.ipynb` | `reviews_clean.parquet`, `models/preprocessing_pipeline/` | `models/sentiment_model/`, `dashboard_data/model_*`, `figures/phase3_*.png` |
+| 4 | `04_dashboard_data.ipynb` | the two Parquet files, `dashboard_data/model_*` | `dashboard_data/v2/` |
 
 Step 1 only has to be run once for the whole team. If the Parquet files already exist on Drive, start directly with step 2.
+
+After step 4, the dashboard and `05_llm_comparison.ipynb` run **locally** (see *Phase 4 → Run locally* above and [`dashboard/README.md`](dashboard/README.md)), or on Streamlit Community Cloud ([`DEPLOYMENT.md`](DEPLOYMENT.md)).
 
 ## Rules
 - Never commit `kaggle.json` or any data files.

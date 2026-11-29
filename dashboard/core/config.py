@@ -39,8 +39,33 @@ def _candidates() -> list[Path]:
     return paths
 
 
+# Small Spark exports that ship WITH the repository (so the dashboard also works on Streamlit
+# Community Cloud, where the shared Drive folder is not available):
+#   dashboard/assets/data/<table>          = dashboard_data/v2/<table> (04_dashboard_data.ipynb)
+#   dashboard/assets/sentiment_model/      = models/sentiment_model     (03_modeling.ipynb)
+#   dashboard/assets/model_weights.json    = exported model weights     (scripts/export_model_weights.py)
+# Only aggregated tables and the model are committed. Files with raw review text
+# (example_reviews, llm_eval_sample) stay local: the Yelp licence does not allow redistribution.
+ASSETS_DIR = REPO_ROOT / "dashboard" / "assets"
+
+
+def _asset_path(relative: str) -> Path | None:
+    """Where `relative` (a path inside the shared yelp_project folder) lives in dashboard/assets."""
+    parts = Path(relative).parts
+    if parts[:2] == ("dashboard_data", "v2") and len(parts) == 3:
+        return ASSETS_DIR / "data" / parts[2]
+    if parts[0] == "dashboard_data" and len(parts) == 2 and parts[1].startswith("model_"):
+        return ASSETS_DIR / "data" / parts[1]          # the Phase 3 tables were copied into v2/
+    if relative == "models/sentiment_model":
+        return ASSETS_DIR / "sentiment_model"
+    return None
+
+
 def find(relative: str) -> Path | None:
-    """First existing `<candidate>/<relative>` path, or None."""
+    """First existing path for `relative`: dashboard/assets first, then `<candidate>/<relative>`."""
+    asset = _asset_path(relative)
+    if asset is not None and asset.exists():
+        return asset
     for base in _candidates():
         path = base / relative
         if path.exists():

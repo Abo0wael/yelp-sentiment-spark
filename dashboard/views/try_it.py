@@ -65,6 +65,34 @@ def _clear_provenance() -> None:
     st.session_state.provenance = ""
 
 
+def _remember_mode() -> None:
+    """Keep the chosen mode when the user visits another page (Streamlit forgets the state of
+    widgets that are not drawn) and when the selected option is clicked again (which unselects it)."""
+    if st.session_state.mode is None:
+        st.session_state.mode = st.session_state.mode_saved
+    else:
+        st.session_state.mode_saved = st.session_state.mode
+
+
+class _NotCached(Exception):
+    """Raised inside the cached function so FAILED answers are not cached (st.cache_data skips exceptions)."""
+    def __init__(self, outcome):
+        super().__init__("not cached")
+        self.outcome = outcome
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_llm(text: str):
+    """The same review text within one hour gets the stored answer, so re-clicking an example spends
+    no tokens. Only successful answers are kept; a failure (e.g. a rate limit) is tried again next time."""
+    try:
+        return ("ok", llm.classify(text))
+    except llm.LLMUnavailable as exc:
+        raise _NotCached(("unavailable", exc.status)) from exc
+    except llm.LLMFailed as exc:
+        raise _NotCached(("failed", exc)) from exc
+
+
 # ---------------------------------------------------------------- page
 
 def render() -> None:
@@ -76,8 +104,12 @@ def render() -> None:
                       "6.3M Yelp reviews; the LLM handles other languages. Each answer lands on the same line, "
                       "from Negative to Positive.", cls="try-open"))
 
+    st.session_state.setdefault("mode_saved", SPARK)          # Spark is the default mode
+    if st.session_state.get("mode") is None:
+        st.session_state.mode = st.session_state.mode_saved
     with st.container(key="mode-wrap"):
-        mode = st.segmented_control("Model", MODES, default=LLM, key="mode", label_visibility="collapsed") or LLM
+        mode = st.segmented_control("Model", MODES, key="mode", on_change=_remember_mode,
+                                    label_visibility="collapsed") or st.session_state.mode_saved
 
     spark_status, llm_status = spark_model.status(), llm.status()
     chips = []
@@ -106,7 +138,7 @@ def render() -> None:
             if last["text"] != st.session_state.review.strip():
                 ui.show('<p class="mode-desc" style="margin-top:22px">These results are for the previous text. '
                         'Press Analyze to update them.</p>')
-            _show(last["mode"], last["text"], last.get("spark"), last.get("llm"))
+            _show(last["mode"], last["text"], last.get("spark"), last.get("llm"), last.get("translated", False))
 
 
 def _engine_chip(name: str, status) -> str:
@@ -118,12 +150,14 @@ def _mode_description(mode: str) -> str:
     chain = llm.models()
     if mode == SPARK:
         return ("Logistic Regression pipeline from Phase 3 (TF-IDF over 20,000 words and 20,000 word pairs), "
-                "running locally on Apache Spark. English only: the Phase 2 cleaner keeps the letters a–z.")
+                "running locally on Apache Spark. English only: the Phase 2 cleaner keeps the letters a–z. "
+                "No internet needed; about 1 s per review on a laptop.")
     if mode == LLM:
         fallback = f", with {len(chain) - 1} fallback model{'s' if len(chain) > 2 else ''}" if len(chain) > 1 else ""
         return (f"Large language model via the Groq API ({esc(chain[0])}{fallback}). Any language, including "
                 "Franco-Arabic. Needs internet and an API key; about 1 s per review.")
-    return "Runs both models on the same text and shows whether they agree."
+    return ("Runs the LLM first. Then the Spark model reads the original text if it is English, or the LLM’s "
+            "English translation if it is not, and the page shows whether the two agree.")
 
 
 def _composer() -> None:
@@ -181,29 +215,47 @@ def _run_spark(text: str):
 
 
 def _run_llm(text: str):
+    started = time.perf_counter()
     try:
-        return ("ok", llm.classify(text))
-    except llm.LLMUnavailable as exc:
-        return ("unavailable", exc.status)
-    except llm.LLMFailed as exc:
-        return ("failed", exc.attempts)
+        outcome = _cached_llm(text)
+    except _NotCached as exc:
+        return exc.outcome
+    if time.perf_counter() - started < 0.05:          # answered instantly: it came from the 1-hour cache
+        st.session_state.llm_cached = True
+    else:
+        st.session_state.llm_cached = False
+    return outcome
+
+
+def _spark_input(text: str, llm_out) -> tuple[str, bool]:
+    """Compare mode: the text the Spark model reads, and whether it is the LLM's translation.
+    Spark only knows English, so a non-English review is read through the LLM's English translation."""
+    if llm_out and llm_out[0] == "ok" and not llm_out[1].is_english and llm_out[1].translation:
+        return llm_out[1].translation, True
+    return text, False
 
 
 def _run(results, mode: str, text: str) -> None:
     spark_out = llm_out = None
+    translated = False
+    spark_text = text          # what the Spark model reads (the translation in Compare mode, if any)
     with results:
         ui.show('<div class="result-stage"><div class="beam" aria-hidden="true"></div></div>')
         if mode == BOTH:
             agree_slot = st.empty()
             left, right = st.columns(2, gap="small")
             spark_slot, llm_slot = left.empty(), right.empty()
-            spark_slot.html(_skeleton("Spark model", _spark_note()), unsafe_allow_javascript=True)
+            spark_slot.html(_skeleton("Spark model", "Waiting for the LLM (it runs first)…"), unsafe_allow_javascript=True)
             llm_slot.html(_skeleton("LLM · Multilingual", "Asking the Groq API…"), unsafe_allow_javascript=True)
-            spark_out = _run_spark(text)
-            spark_slot.html(_spark_card(text, spark_out, fresh=True), unsafe_allow_javascript=True)
-            llm_out = _run_llm(text)
+            llm_out = _run_llm(text)                                     # 1) the LLM first
             llm_slot.html(_llm_card(text, llm_out, fresh=True), unsafe_allow_javascript=True)
-            agree_slot.html(_agreement(text, spark_out, llm_out), unsafe_allow_javascript=True)
+            spark_text, translated = _spark_input(text, llm_out)         # 2) Spark on the English text
+            spark_slot.html(_skeleton("Spark model", _spark_note()), unsafe_allow_javascript=True)
+            spark_out = _run_spark(spark_text)
+            spark_slot.html(_spark_card(spark_text, spark_out, fresh=True, translated=translated),
+                            unsafe_allow_javascript=True)
+            agree_slot.html(_agreement(spark_text, spark_out, llm_out, translated=translated),
+                            unsafe_allow_javascript=True)
         else:
             slot = st.empty()
             if mode == SPARK:
@@ -214,12 +266,13 @@ def _run(results, mode: str, text: str) -> None:
                 slot.html(_skeleton("LLM · Multilingual", "Asking the Groq API…"), unsafe_allow_javascript=True)
                 llm_out = _run_llm(text)
                 slot.html(_llm_card(text, llm_out, fresh=True), unsafe_allow_javascript=True)
-        popup = _result_popup(mode, text, spark_out, llm_out)
+        popup = _result_popup(mode, spark_text, spark_out, llm_out)
         if popup:
             ui.show(popup)
     if spark_out and spark_out[0] == "ok":
         st.session_state.spark_warm = True
-    st.session_state.last = {"mode": mode, "text": text, "spark": spark_out, "llm": llm_out, "at": time.time()}
+    st.session_state.last = {"mode": mode, "text": text, "spark": spark_out, "llm": llm_out, "at": time.time(),
+                             "translated": translated}
 
 
 # ---------------------------------------------------------------- result pop-up
@@ -284,13 +337,14 @@ def _spark_note() -> str:
     return "Starting Spark and loading the model. The first run takes longer."
 
 
-def _show(mode, text, spark_out, llm_out) -> None:
+def _show(mode, text, spark_out, llm_out, translated: bool = False) -> None:
     ui.show('<div class="result-stage"><div class="beam" aria-hidden="true"></div></div>')
     if mode == BOTH:
-        ui.show(_agreement(text, spark_out, llm_out, settled=True))
+        spark_text, translated = _spark_input(text, llm_out) if translated else (text, False)
+        ui.show(_agreement(spark_text, spark_out, llm_out, settled=True, translated=translated))
         left, right = st.columns(2, gap="small")
         with left:
-            ui.show(_spark_card(text, spark_out))
+            ui.show(_spark_card(spark_text, spark_out, translated=translated))
         with right:
             ui.show(_llm_card(text, llm_out))
     elif mode == SPARK:
@@ -332,29 +386,54 @@ def _cleaned_section(text: str) -> str:
             f'<p class="orig">{shown}</p></div>')
 
 
-def _spark_card(text: str, out, fresh: bool = False) -> str:
+def _contributions_section(contributions: dict) -> str:
+    """Words that influenced the decision. Contribution = coefficient x TF-IDF value of the term in this
+    text, exactly its share of the Logistic Regression score (> 0 towards Positive, < 0 towards Negative)."""
+    items = list(contributions.get("positive", [])) + list(contributions.get("negative", []))
+    if not items:
+        return ('<div class="r-sec"><h5>Words that influenced the decision</h5>'
+                '<p class="small">None of the words in this text are in the model’s 40,000-term vocabulary.</p></div>')
+    strongest = max(abs(v) for _, v in items) or 1
+    rows = "".join(
+        f'<div class="contrib-row"><span class="t">{esc(term)}{"<em>pair</em>" if " " in term else ""}</span>'
+        f'<span class="hbar"><i style="--w:{abs(v) / strongest * 100:.0f}%;--c:{"var(--pos)" if v > 0 else "var(--neg)"}"></i></span>'
+        f'<span class="v">{v:+.2f}</span></div>'
+        for term, v in items)
+    return ('<div class="r-sec"><h5>Words that influenced the decision</h5>'
+            f'<div class="contrib">{rows}</div>'
+            '<p class="contrib-note">Contribution = coefficient × TF-IDF value of the term in this '
+            'text: exactly its share of the Logistic Regression score. Teal pushes towards Positive, orange towards '
+            'Negative.</p></div>')
+
+
+def _spark_card(text: str, out, fresh: bool = False, translated: bool = False) -> str:
     if out is None:
         return ""
+    title = "Spark model · on the LLM's English translation" if translated else "Spark model · English"
     kind, value = out
     if kind != "ok":
-        return _unavailable_card("Spark model · English", value, _cleaned_section(text), fresh)
+        return _unavailable_card(title, value, _cleaned_section(text), fresh)
     r = value
     pos = r.label == "Positive"
     color = "var(--pos)" if pos else "var(--neg)"
     hint = spark_input_warning(text, r.kept_letters)
     warn = f'<div class="r-warn">{esc(hint[1])}</div>' if hint else ""
+    exported = r.engine == spark_model.ENGINE_EXPORTED
+    engine = f'<span class="engine-tag{" exported" if exported else ""}">Engine: {esc(r.engine)}</span>'
+    where = "Exported Spark weights, pure Python" if exported else "Apache Spark, local"
+    heading = "Spark (on translated text)" if translated else "Spark model · Logistic Regression"
     return (f'<article {_card_attrs("result " + ("pos" if pos else "neg"), fresh)}>'
-            f'<div class="r-head"><div><div class="r-engine">Spark model · Logistic Regression</div>{_verdict(r.label, fresh)}'
-            f'<div class="r-lang"><span class="tagp">Trained on English Yelp reviews</span></div></div>'
+            f'<div class="r-head"><div><div class="r-engine">{heading}</div>{_verdict(r.label, fresh)}'
+            f'<div class="r-lang"><span class="tagp">Trained on English Yelp reviews</span></div>{engine}</div>'
             f'<div class="conf">{_conf_ring(r.p_positive, color, fresh)}<div class="conf-in">'
             f'<div class="cv-num">{ui.count(r.p_positive, 2, start=0.5, dur=1100) if fresh else format(r.p_positive, ".2f")}</div>'
             f'<div class="k">P(positive)</div></div></div></div>'
             f'<div class="pscale live" style="margin-top:18px"><span class="track"></span><span class="mid"></span>'
             f'<span class="mk" style="--p:{r.p_positive * 100:.1f}%;--c:{color}"></span></div>'
             f'<div class="pscale-l"><span>Negative</span><span>0.5 decision line</span><span>Positive</span></div>'
-            f'{warn}{_cleaned_section(text)}'
+            f'{warn}{_contributions_section(r.contributions)}{_cleaned_section(text)}'
             f'<div class="r-foot"><span>Pipeline <b>models/sentiment_model</b></span><span>{r.seconds:.2f} s</span>'
-            f'<span>Apache Spark, local</span></div></article>')
+            f'<span>{where}</span></div></article>')
 
 
 def _llm_card(text: str, out, fresh: bool = False) -> str:
@@ -364,16 +443,18 @@ def _llm_card(text: str, out, fresh: bool = False) -> str:
     if kind == "unavailable":
         return _unavailable_card("LLM · Multilingual", value, fresh=fresh)
     if kind == "failed":
-        items = "".join(f"<li><b>{esc(a.model)}</b>: {esc(a.reason)}</li>" for a in value)
-        status = llm.Status(False, "No model could answer",
-                            "Every model in the fallback chain failed. The API may be down or rate limited; "
-                            "try again in a moment.", "")
+        items = "".join(f"<li><b>{esc(a.model)}</b>: {esc(a.reason)}</li>" for a in value.attempts)
+        wait = (f" The first model is free again in about {max(1, round(value.retry_in))} s."
+                if value.retry_in else " Please try again in a moment.")
+        status = llm.Status(False, "All LLM models are busy right now",
+                            "Every model in the fallback chain is rate-limited or failed (free Groq plan)." + wait
+                            + " The Spark model still works.", "")
         return _unavailable_card("LLM · Multilingual", status, f'<ul class="fallback">{items}</ul>', fresh)
     r = value
     pos = r.label == "Positive"
     color = "var(--pos)" if pos else "var(--neg)"
     script, rtl = _script(text)
-    lang_tags = f'<span class="tagp">{esc(r.language)} (auto-detected)</span>'
+    lang_tags = f'<span class="tagp">{esc(r.language_label)} (auto-detected)</span>'
     if rtl:
         lang_tags += '<span class="tagp">Right-to-left</span>'
     sections = ""
@@ -384,8 +465,13 @@ def _llm_card(text: str, out, fresh: bool = False) -> str:
         sections += f'<div class="r-sec"><h5>Reasoning</h5><p>{esc(r.reasoning)}</p></div>'
     fallback = ""
     if r.used_fallback:
+        first = r.attempts[0]
+        why = {"rate_limit": "was rate-limited", "skipped": "was rate-limited", "server": "had a server error",
+               "timeout": "timed out", "invalid_json": "returned invalid JSON"}.get(first.kind, "did not answer")
         failed = "".join(f"<li>{esc(a.model)}: {esc(a.reason)}</li>" for a in r.attempts if not a.ok)
-        fallback = f'<div class="fallback">Fallback used. Earlier models did not answer:<ul>{failed}</ul></div>'
+        fallback = (f'<div class="fallback"><span class="muted">(fallback — primary model {why})</span>'
+                    f'<ul>{failed}</ul></div>')
+    cached = ' · <span class="muted">cached answer, no new API call</span>' if st.session_state.get("llm_cached") else ""
     return (f'<article {_card_attrs("result " + ("pos" if pos else "neg"), fresh)}>'
             f'<div class="r-head"><div><div class="r-engine">LLM · Multilingual</div>{_verdict(r.label, fresh)}'
             f'<div class="r-lang">{lang_tags}</div></div>'
@@ -394,16 +480,22 @@ def _llm_card(text: str, out, fresh: bool = False) -> str:
             f'<div class="k">Confidence, reported by the model</div></div></div></div>'
             f'<div class="meter" style="--w:{r.confidence * 100:.0f}%;--c:{color}"><i></i></div>'
             f'{sections}'
-            f'<div class="r-foot"><span>Answered by <b>{esc(r.model)}</b></span><span>{r.seconds:.2f} s</span>'
+            f'<div class="r-foot"><span>Answered by <b>{esc(r.model)}</b>{cached}</span><span>{r.seconds:.2f} s</span>'
             f'<span>Groq API</span></div>{fallback}</article>')
 
 
-def _agreement(text: str, spark_out, llm_out, settled: bool = False) -> str:
+def _agreement(text: str, spark_out, llm_out, settled: bool = False, translated: bool = False) -> str:
     cls = "agree settled" if settled else "agree"
     if not spark_out or not llm_out or spark_out[0] != "ok" or llm_out[0] != "ok":
         return (f'<div class="{cls}"><span class="m">Agreement needs both models. '
                 'One of them is not available here; see its card for how to fix it.</span></div>')
     s, l_ = spark_out[1], llm_out[1]
+    if translated:
+        note = "The Spark model read the LLM’s English translation, because it only knows English."
+        if s.label == l_.label:
+            return f'<div class="{cls}">Both models agree: <b>{s.label}</b> <span class="m">{note}</span></div>'
+        return (f'<div class="{cls}">The models disagree <span class="m">Spark says {s.label}, the LLM says '
+                f'{l_.label}. {note}</span></div>')
     hint = spark_input_warning(text, s.kept_letters)
     kind = hint[0] if hint else None
     if kind == "script":

@@ -33,10 +33,14 @@ slug = next(key for key, page in PAGES.items() if page.url_path == current.url_p
 ui.inject_theme()
 
 # data mode shown in the top bar and footer
-sources = data.sources().values()
-if all(t.source == "live" for t in sources):
-    mode, mode_cls = "Live data · dashboard_data", "live"
-elif any(t.source == "recorded" for t in sources):
+sources = list(data.sources().values())
+live = sum(t.source == "live" for t in sources)
+recorded = sum(t.source == "recorded" for t in sources)
+if live == len(sources):
+    mode, mode_cls = "Live data · Spark exports", "live"
+elif live and recorded:
+    mode, mode_cls = f"Spark exports · {recorded} recorded table{'s' if recorded > 1 else ''}", "live"
+elif recorded:
     mode, mode_cls = "Recorded results", ""
 else:
     mode, mode_cls = "No data found", ""

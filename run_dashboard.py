@@ -22,10 +22,18 @@ def venv_python() -> Path | None:
     return next((p for p in candidates if p.exists()), None)
 
 
+def has_streamlit() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("streamlit") is not None
+
+
 def main() -> int:
     python = venv_python()
     if python is None:
-        print("No .venv found. Run:  python scripts/setup_env.py")
+        if has_streamlit():          # e.g. the conda environment yelp-dash: use the current Python
+            os.chdir(ROOT)
+            return subprocess.call([sys.executable, "-m", "streamlit", "run", "dashboard/app.py", *sys.argv[1:]])
+        print("No .venv found and Streamlit is not installed here. Run:  python scripts/setup_env.py")
         return 1
     if Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
         return subprocess.call([str(python), str(Path(__file__).resolve()), *sys.argv[1:]], cwd=ROOT)

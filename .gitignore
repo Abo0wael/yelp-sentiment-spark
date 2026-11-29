@@ -34,3 +34,22 @@ yelp_project/
 # local-only folders
 _backup_originals/
 .claude/
+
+# Streamlit secrets in ANY folder (the rule above only covers the repo root)
+**/.streamlit/secrets.toml
+
+# cached LLM answers (05_llm_comparison.ipynb)
+llm_cache/
+
+# Phase 4: small files the deployed app needs (aggregated Spark tables, the trained model,
+# its exported weights). The rules above ignore every data/ folder, *.parquet and *.json,
+# so re-include ONLY these paths:
+!dashboard/assets/**/data/
+!dashboard/assets/**/*.parquet
+!dashboard/assets/model_weights.json
+!dashboard/tests/fixtures/*.json
+# ...but never files with raw review text (Yelp Dataset licence: no redistribution)
+dashboard/assets/data/example_reviews/
+dashboard/assets/data/llm_eval_sample/
+# local run logs of the UI check
+docs/screenshots/*.txt

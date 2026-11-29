@@ -39,6 +39,9 @@ def render() -> None:
     _why_spark()
     _quality()
     _faq()
+    _model_vs_llm()
+    _fallback()
+    _team()
     _status()
 
 
@@ -139,8 +142,7 @@ def _status() -> None:
         rows.append(f"<tr><td>dashboard_data/{esc(name)}</td><td>{badge}</td><td>{esc(table.detail)}</td></tr>")
     for name, table in data.sources_v2().items():
         badge = '<span class="st-ok">Live</span>' if table.ok else '<span class="st-miss">Missing</span>'
-        used = {"by_year_state": "Overview map", "by_city": "Overview map, largest cities",
-                "length_buckets": "Overview review-length chapter", "example_reviews": "Overview real reviews"}[name]
+        used = data.V2_USED_BY[name]
         detail = f"{table.detail} · {used}" if table.ok else f"{table.detail}; the {used.lower()} is left out"
         rows.append(f"<tr><td>dashboard_data/v2/{esc(name)}</td><td>{badge}</td><td>{esc(detail)}</td></tr>")
     s, l_ = spark_model.status(), llm.status()
@@ -149,10 +151,69 @@ def _status() -> None:
     rows.append(f'<tr><td>Groq LLM</td><td><span class="{"st-ok" if l_.ready else "st-miss"}">{"Ready" if l_.ready else "Unavailable"}</span></td>'
                 f"<td>{esc(l_.detail if l_.ready else l_.title + '. ' + l_.fix)}</td></tr>")
     reviews = examples.reviews_summary()
+    if reviews:
+        random_source = reviews
+    elif data.load_v2("example_reviews").ok:
+        random_source = "Not needed: Random review uses the local 500-review sample (example_reviews)"
+    else:
+        random_source = "Random review uses the Phase 3 demo sentences"
     rows.append(f'<tr><td>reviews_clean.parquet</td><td><span class="{"st-ok" if reviews else "st-miss"}">{"Found" if reviews else "Not found"}</span></td>'
-                f"<td>{esc(reviews) if reviews else 'Random review uses the Phase 3 demo sentences'}</td></tr>")
+                f"<td>{esc(random_source)}</td></tr>")
     ui.show('<div class="section">' + ui.section_head(["What this installation can see"],
-            "Where every page gets its data on this machine. Recorded results are the values printed in the "
-            "notebook outputs; copy the shared yelp_project folder next to the repository, or set "
-            "YELP_PROJECT_DIR, to load the live Parquet exports.")
+            "Where every page gets its data on this machine. Live tables are the Spark exports that ship in "
+            "dashboard/assets (or the shared yelp_project folder, if YELP_PROJECT_DIR points to it). Recorded "
+            "results are values copied from the printed notebook outputs, used only where no export is available.")
             + f'<div class="card"><table class="status"><tbody>{"".join(rows)}</tbody></table></div></div>')
+
+
+# ---------------------------------------------------------------- trained model vs LLM (05_llm_comparison.ipynb)
+
+# Measured in 05_llm_comparison.ipynb on the SAME 200 reviews of the Phase 3 test set; one fixed LLM
+# (openai/gpt-oss-20b, short prompt) for the whole evaluation, no fallback switching.
+LLM_COMPARISON = [
+    ("Accuracy (200 test reviews)", "<b>96.5%</b>", "<b>99.5%</b>"),
+    ("Negative recall (200 test reviews)", "0.9455", "0.9818"),
+    ("Accuracy on the full test set", "96.85% (weighted F1 0.9687, 252,326 reviews)", "not measured (too slow and costly)"),
+    ("Time per review", "≈ 10–20 ms in a batch (laptop)", "≈ 477 ms (one API call)"),
+    ("All 6.3M reviews", "≈ 23 hours sequential on one laptop", "≈ 35 days sequential"),
+    ("Cost for 6.3M reviews", "Free (own hardware)", "≈ $337 on a paid plan; ≈ 40 years within the free plan’s token limit"),
+    ("Languages", "English only", "Any language; Franco-Arabic: <b>10 / 10</b> handmade reviews correct (gpt-oss-120b)"),
+    ("Where it runs", "Locally or on a Spark cluster, no internet", "Cloud API: needs internet and an API key"),
+    ("Privacy", "Reviews never leave our machine", "Review text is sent to an external provider"),
+    ("Explainability", "Exact word contributions (coefficient × TF-IDF)", "A generated one-sentence reason"),
+]
+
+
+def _model_vs_llm() -> None:
+    rows = "".join(f"<tr><td>{k}</td><td>{a}</td><td>{b}</td></tr>" for k, a, b in LLM_COMPARISON)
+    caveat = ("<b>Honest caveats.</b> 200 reviews is a small sample: the margin of error is about ±2 percentage "
+              "points (95% confidence), so the gap is real but its exact size is uncertain. The LLM may also have "
+              "seen public Yelp reviews during its pre-training (possible data contamination), which would flatter "
+              "its score. At Big Data scale the Spark model is the right tool; the LLM is valuable for other "
+              "languages and for single difficult reviews.")
+    ui.show('<div class="section">' + ui.section_head(
+        ["Trained model", "vs LLM"],
+        "Measured in 05_llm_comparison.ipynb on the same 200 reviews from the Phase 3 test set, with one fixed "
+        "LLM (openai/gpt-oss-20b, short prompt) for the whole evaluation.")
+        + '<div class="card"><table class="vs"><thead><tr><th></th><th>Our Spark model (Logistic Regression)</th>'
+          f'<th>LLM via Groq</th></tr></thead><tbody>{rows}</tbody></table>'
+        + f'<p class="small caveat">{caveat}</p></div>'
+        + ui.source_note(text="· 05_llm_comparison.ipynb") + "</div>")
+
+
+def _fallback() -> None:
+    chain = " → ".join(llm.models())
+    text = (f"The free Groq plan limits the tokens each model may use per minute and per day. The Try It page "
+            f"therefore tries the models in order ({esc(chain)}) and moves to the next one only when a model is "
+            "rate-limited (HTTP 429), has a server error (5xx), times out, or returns invalid JSON. A rate-limited "
+            "model is skipped until Groq says its limit resets. A wrong API key (401/403) is not retried with other "
+            "models, because it would fail everywhere. Answers for the same text are cached for one hour, so clicking "
+            "an example again costs no tokens, and every answer card shows which model answered.")
+    ui.show('<div class="section">' + ui.section_head(["LLM fallback"]) + f'<p class="small" style="max-width:80ch">{text}</p></div>')
+
+
+def _team() -> None:
+    rows = "".join(f"<tr><td>{i}</td><td>[Name]</td><td>[Student ID]</td></tr>" for i in range(1, 6))
+    ui.show('<div class="section">' + ui.section_head(["Team"])
+            + '<div class="card" style="max-width:560px"><table class="vs"><thead><tr><th>#</th><th>Name</th>'
+              f'<th>Student ID</th></tr></thead><tbody>{rows}</tbody></table></div></div>')

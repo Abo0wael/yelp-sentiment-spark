@@ -1,0 +1,7 @@
+# Only for the checks and the comparison notebook (not needed to run the dashboard):
+#   python -m pip install -r dashboard/requirements-dev.txt
+#   python -m playwright install chromium
+-r requirements.txt
+pytest>=8
+playwright>=1.48     # headless browser for the screenshot / UI check (dashboard/tests/ui_check.py)
+jupyter>=1.1         # runs 05_llm_comparison.ipynb

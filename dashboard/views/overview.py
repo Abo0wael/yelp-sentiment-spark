@@ -430,112 +430,259 @@ def _geo() -> None:
       {num(int(other.reviews.sum()))} reviews together and are not shown.</p></div>""")
 
 
-# ---------------------------------------------------------------- explorer
+# ---------------------------------------------------------------- explorer (filters)
+#
+# The interactive part of the page. Every number here is ADDED UP from small tables that Spark
+# aggregated over all 6.3M reviews in 04_dashboard_data.ipynb (by_year_state, by_category_year,
+# by_city, star_distribution). The dashboard never reads raw reviews. Counts are added, and a share
+# is computed only after adding (the share of two states is not the average of their two shares).
+
+ALL_CATEGORIES = "All categories"
+MIN_STATE_REVIEWS = 1_000       # default threshold for "Positive share by state"
+
 
 def _explorer() -> None:
-    ui.show('<div class="section">' + ui.section_head(
-        ["Where, and about what"],
-        "Positive share by city and by business category, computed by Spark joins over all 6.3M reviews. "
-        "Hover a row to follow it; the marker shows how far it sits from the 74.4% average.") + "</div>")
-    with st.container(key="controls", horizontal=True):
-        dim = st.segmented_control("View", ["Cities", "Categories"], default="Cities", key="ov_dim",
-                                   label_visibility="collapsed") or "Cities"
-        if dim == "Cities":
-            order = st.segmented_control("Sort", ["Most reviewed", "Most positive", "Least positive"],
-                                         default="Most reviewed", key="ov_city_sort", label_visibility="collapsed") or "Most reviewed"
-        else:
-            order = st.segmented_control("Show", ["Most negative", "Most positive", "Largest"],
-                                         default="Most negative", key="ov_cat_view", label_visibility="collapsed") or "Most negative"
-    if dim == "Cities":
-        _cities(order)
+    ys = data.load_v2("by_year_state")
+    cats = data.load_v2("by_category_year")
+    head = ui.section_head(["Explore the data", "with your own filters"],
+                           "Pick a year range, states and a business category. The numbers below are added up from "
+                           "tables that Spark aggregated over all 6.3M reviews.")
+    ui.show('<div class="section">' + head + "</div>")
+    if not ys.ok:
+        ui.show(ui.empty_state("The explorer has no data", ys.detail,
+                               "Copy dashboard_data/v2 from the shared Drive folder to dashboard/assets/data"))
+        return
+
+    df = ys.df.copy()
+    df["year"] = df["year"].astype(int)
+    first, last = int(df.year.min()), int(df.year.max())
+    states_by_size = df.groupby("state")["reviews"].sum().sort_values(ascending=False).index.tolist()
+    categories = (cats.df.groupby("category")["reviews"].sum().sort_values(ascending=False).index.tolist()
+                  if cats.ok else [])
+
+    with st.container(key="filters", horizontal=True):
+        years = st.slider("Years", first, last, (first, last), key="ex_years")
+        states = st.multiselect("States", states_by_size, placeholder="All states", key="ex_states")
+        category = st.selectbox("Category", [ALL_CATEGORIES] + categories, key="ex_category")
+    ui.show('<p class="small ex-note">Filters apply to the numbers, the yearly chart, the state ranking, the '
+            'category ranking and the star ladder. Two parts do not follow every filter: <b>Top cities</b> uses all '
+            'years and all categories (it follows the state filter only), and the <b>star ladder</b> ignores the '
+            'category. The review-length chapter above always shows all data.</p>')
+
+    def keep(table: pd.DataFrame) -> pd.DataFrame:
+        mask = table["year"].between(*years)
+        if states:
+            mask &= table["state"].isin(states)
+        return table[mask]
+
+    # With a category chosen, the counts come from the category table (same year/state/reviews/positive columns).
+    if category == ALL_CATEGORIES or not cats.ok:
+        selection = keep(df)
     else:
-        _categories(order)
+        selection = keep(cats.df[cats.df.category == category].assign(year=lambda t: t.year.astype(int)))
+    if selection.empty or selection.reviews.sum() == 0:
+        ui.show(ui.empty_state("No reviews match these filters",
+                               "Widen the year range, remove a state, or choose All categories."))
+        return
+
+    _explorer_kpis(selection, years, states, category)
+    _explorer_years(selection, category)
+    left, right = st.columns(2, gap="large")
+    with left:
+        _explorer_states(selection)
+    with right:
+        _explorer_cities(states)
+    left, right = st.columns(2, gap="large")
+    with left:
+        _explorer_categories(cats, keep, category)
+    with right:
+        _explorer_stars(keep, category)
 
 
-def _overall_share() -> float:
-    return DATASET["positive"] / DATASET["clean_reviews"]
+def _explorer_kpis(selection: pd.DataFrame, years, states, category) -> None:
+    reviews = int(selection.reviews.sum())
+    share = selection.positive.sum() / reviews
+    scope = f"{years[0]}–{years[1]}" + (f" · {len(states)} state{'s' if len(states) > 1 else ''}" if states else "")
+    scope += f" · {esc(category)}" if category != ALL_CATEGORIES else ""
+    items = [(ui.count(reviews), "Reviews", f"in this selection ({scope})"),
+             (ui.count(share * 100, 1, suffix="%"), "Positive", "4 or 5 stars"),
+             (ui.count((1 - share) * 100, 1, suffix="%"), "Negative", "1 or 2 stars")]
+    metrics = data.load("model_metrics")
+    if metrics.ok:
+        learned = metrics.df[~metrics.df["model"].str.lower().str.contains("baseline")]
+        best = learned.loc[learned["f1"].idxmax()]
+        items.append((ui.count(best["f1"] * 100, 1, suffix="%"), "Model F1",
+                      f"{esc(best['model'])}, 252,326 test reviews"))
+    ui.show('<div class="ex-block">' + ui.stat_grid(items) + "</div>")
 
 
-def _rank_list(rows: list[tuple[str, str, float, float]], domain: tuple[float, float]) -> str:
-    """rows: (name, secondary, n_reviews, positive_share)."""
-    avg = _overall_share()
-    lo, hi = domain
-    span = hi - lo
+def _explorer_years(selection: pd.DataFrame, category: str) -> None:
+    yearly = selection.groupby("year")[["reviews", "positive"]].sum().reset_index()
+    yearly["share"] = yearly.positive / yearly.reviews
+    title = "Reviews per year and positive share" + (f" · {category}" if category != ALL_CATEGORIES else "")
+    ui.show(f'<div class="ex-block"><div class="h3">{esc(title)}</div>'
+            '<div class="legend" style="margin-top:10px"><span><i style="--c:var(--text-3)"></i>Reviews (bars, left axis)</span>'
+            '<span><i style="--c:var(--pos)"></i>Positive share (line, right axis)</span></div>'
+            + _year_svg(yearly)
+            + '<p class="small how">How to read: bar height is the number of reviews in that year; the line is the '
+              'share that were positive. A falling line means reviewers became harder to please.</p></div>')
+
+
+def _year_svg(yearly: pd.DataFrame) -> str:
+    """Bars (reviews) + line (positive share), as SVG in the same style as the timeline above."""
+    w, h, left, right, top, base = 960, 300, 56, 52, 18, 260
+    years = yearly.year.tolist()
+    step = (w - left - right) / max(1, len(years))
+    vmax = max(int(yearly.reviews.max()), 1)
+    magnitude = 10 ** (len(str(vmax)) - 1)
+    ymax = ((vmax // magnitude) + 1) * magnitude
+    parts = []
+    for k in range(5):                                        # grid: reviews on the left, share on the right
+        v = ymax * k / 4
+        y = base - (v / ymax) * (base - top)
+        parts.append(f'<line class="g" x1="{left}" x2="{w - right}" y1="{y:.1f}" y2="{y:.1f}"/>'
+                     f'<text class="ax" x="{left - 8}" y="{y + 4:.1f}" text-anchor="end">{compact(v) if v else "0"}</text>'
+                     f'<text class="ax" x="{w - right + 8}" y="{y + 4:.1f}">{k * 25}%</text>')
+    points = []
+    for i, r in enumerate(yearly.itertuples()):
+        x = left + step * i + step * 0.18
+        bw = step * 0.64
+        bh = (r.reviews / ymax) * (base - top)
+        cx = x + bw / 2
+        sy = base - r.share * (base - top)
+        points.append((cx, sy))
+        label = r.year if len(years) <= 12 or (r.year - years[0]) % 2 == 0 else ""
+        parts.append(f'<g><title>{r.year}: {num(r.reviews)} reviews, {pct(r.share)} positive</title>'
+                     f'<rect class="yb" x="{x:.1f}" y="{base - bh:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2"/>'
+                     f'<text class="ax" x="{cx:.1f}" y="{base + 18}" text-anchor="middle">{label}</text></g>')
+    line = '<polyline class="yl" points="' + " ".join(f"{x:.1f},{y:.1f}" for x, y in points) + '"/>'
+    dots = "".join(f'<circle class="yd" cx="{x:.1f}" cy="{y:.1f}" r="3.2"/>' for x, y in points)
+    return ui.svg(f'<svg class="ex-svg" viewBox="0 0 {w} {h}" role="img" '
+                  f'aria-label="Reviews per year with the positive share">{"".join(parts)}{line}{dots}</svg>')
+
+
+def _rank_rows(rows: list[tuple[str, str, float, float]], avg: float, *, highlight: str = "") -> str:
+    """Ranked rows in the style of the lists above. rows: (name, secondary, reviews, positive_share).
+    The marker places each share against the selection's average (the vertical line)."""
+    if not rows:
+        return ui.empty_state("Nothing to show", "No rows match the current filters.")
+    shares = [r[3] for r in rows] + [avg]
+    lo, hi = min(shares) - 0.03, max(shares) + 0.03
+    vmax = max(r[2] for r in rows)
 
     def pos(s):
-        return max(0.0, min(100.0, (s - lo) / span * 100))
+        return max(0.0, min(100.0, (s - lo) / (hi - lo) * 100))
 
-    vmax = max(r[2] for r in rows)
     items = []
     for i, (name, sub, n_rev, s) in enumerate(rows):
         color = "var(--pos)" if s >= avg else "var(--neg)"
+        mark = ' class="hl"' if highlight and name == highlight else ""
         items.append(
-            f'<li data-hl-item style="--k:{i}"><span class="r-i">{i + 1}</span>'
+            f'<li{mark} style="--k:{i}"><span class="r-i">{i + 1}</span>'
             f'<span class="r-name">{esc(name)}<small>{esc(sub)}</small></span>'
             f'<span class="r-bar"><span class="bar"><i style="--w:{n_rev / vmax * 100:.1f}%"></i></span>'
             f'<span class="r-num" style="width:46px">{compact(n_rev)}</span></span>'
             f'<span class="share" style="--avg:{pos(avg):.1f}%"><span class="avg"></span>'
             f'<span class="pt" style="--p:{pos(s):.1f}%;--c:{color}"></span></span>'
             f'<span class="r-num">{pct(s)}</span></li>')
-    legend = ('<div class="legend"><span><i style="--c:var(--pos)"></i>Above average</span>'
-              '<span><i style="--c:var(--neg)"></i>Below average</span>'
-              f'<span><i class="line"></i>Average {pct(avg)}</span>'
-              f'<span class="muted">Scale {pct(lo, 0)} to {pct(hi, 0)}</span></div>')
     head = ('<div class="rank-head"><span>#</span><span>Name</span><span class="h-bar">Reviews</span>'
             '<span>Positive share</span><span>Share</span></div>')
-    return f'{legend}<div class="rank-wrap reveal-bars deck">{head}<ol class="rank" data-hl="row">{"".join(items)}</ol></div>'
+    return (f'<div class="legend"><span><i style="--c:var(--pos)"></i>Above the selection’s average</span>'
+            f'<span><i style="--c:var(--neg)"></i>Below</span><span><i class="line"></i>Average {pct(avg)}</span></div>'
+            f'<div class="rank-wrap">{head}<ol class="rank wrap">{"".join(items)}</ol></div>')
 
 
-def _cities(order: str) -> None:
-    table = data.load("city_stats")
+def _explorer_states(selection: pd.DataFrame) -> None:
+    by_state = selection.groupby("state")[["reviews", "positive"]].sum().reset_index()
+    avg = by_state.positive.sum() / by_state.reviews.sum()
+    ui.show('<div class="ex-block"><div class="h3">Positive share by state</div></div>')
+    threshold = st.slider("Minimum reviews per state", 0, 50_000, MIN_STATE_REVIEWS, step=500, key="ex_min_state")
+    hidden = by_state[by_state.reviews < threshold].sort_values("reviews")
+    shown = by_state[by_state.reviews >= threshold].copy()
+    shown["share"] = shown.positive / shown.reviews
+    shown = shown.sort_values("share", ascending=False)
+    if hidden.empty:
+        caption = "No states hidden at this threshold."
+    else:
+        example = hidden.iloc[0]
+        caption = (f"{len(hidden)} state{'s' if len(hidden) > 1 else ''} hidden: with few reviews a share is mostly "
+                   f"chance (e.g. {esc(example.state)} has only {num(example.reviews)} reviews in this selection).")
+    rows = [(r.state, f"{num(r.reviews)} reviews", r.reviews, r.share) for r in shown.itertuples()]
+    ui.show(f'<p class="small how">{caption}</p>' + _rank_rows(rows, avg))
+
+
+def _explorer_cities(states: list[str]) -> None:
+    table = data.load_v2("by_city")
+    ui.show('<div class="ex-block"><div class="h3">Top cities</div>'
+            '<p class="small how">All years · all categories · filtered by state only. Cities with at least 1,000 '
+            'reviews; names standardised in Spark (St. Louis, St Louis → Saint Louis).</p></div>')
     if not table.ok:
-        ui.show(ui.missing_table(table))
+        ui.show(ui.empty_state("Top cities has no data", table.detail))
         return
-    df = table.df.copy()
+    order = st.segmented_control("Sort cities", ["Most reviewed", "Most positive", "Least positive"],
+                                 default="Most reviewed", key="ex_city_sort", label_visibility="collapsed") or "Most reviewed"
+    df = table.df if not states else table.df[table.df.state.isin(states)]
+    if df.empty:
+        ui.show(ui.empty_state("No city has 1,000 reviews here", "Choose other states."))
+        return
+    avg = df.positive.sum() / df.reviews.sum()
     if order == "Most positive":
         df = df.sort_values("positive_share", ascending=False)
     elif order == "Least positive":
-        df = df.sort_values("positive_share", ascending=True)
+        df = df.sort_values("positive_share")
     else:
-        df = df.sort_values("n_reviews", ascending=False)
-    df = df.head(15)
-    rows = [(r.city, r.state, r.n_reviews, r.positive_share) for r in df.itertuples()]
-    lo = min(df.positive_share.min(), _overall_share()) - 0.02
-    hi = max(df.positive_share.max(), _overall_share()) + 0.02
-    note = "" if table.complete else ui.empty_state(
-        "Showing the 15 cities printed in the notebook",
-        "The full export has the top 50 cities by reviews. Sorting here only reorders these 15.")
-    ui.show(_rank_list(rows, (lo, hi)) + (f'<div style="margin-top:12px">{note}</div>' if note else "")
-            + ui.source_note(table))
+        df = df.sort_values("reviews", ascending=False)
+    rows = [(r.city, f"{r.state} · {r.avg_stars:.2f}★", r.reviews, r.positive_share) for r in df.head(12).itertuples()]
+    ui.show(_rank_rows(rows, avg))
 
 
-def _categories(view: str) -> None:
-    table = data.load("category_stats")
-    if not table.ok:
-        ui.show(ui.missing_table(table))
+def _explorer_categories(cats, keep, category: str) -> None:
+    ui.show('<div class="ex-block"><div class="h3">Category comparison</div>'
+            '<p class="small how">The 40 most reviewed categories, in the selected years and states. A review of a '
+            'business with three categories counts once in each.</p></div>')
+    if not cats.ok:
+        ui.show(ui.empty_state("Categories have no data", cats.detail))
         return
-    df = table.df[table.df.category != "Unknown"].copy()
-    min_reviews = 50_000
-    if table.source == "live" and view != "Largest":
-        choice = st.segmented_control("Minimum reviews", ["10,000+", "50,000+", "100,000+"], default="50,000+",
-                                      key="ov_cat_min", label_visibility="collapsed") or "50,000+"
-        min_reviews = int(choice.replace(",", "").rstrip("+"))
+    view = st.segmented_control("Categories", ["Most negative", "Most positive", "Largest"], default="Most negative",
+                                key="ex_cat_view", label_visibility="collapsed") or "Most negative"
+    c = keep(cats.df.assign(year=lambda t: t.year.astype(int))).groupby("category")[["reviews", "positive"]].sum().reset_index()
+    if c.empty:
+        ui.show(ui.empty_state("No categories match", "No reviews in these years and states."))
+        return
+    c["share"] = c.positive / c.reviews
+    avg = c.positive.sum() / c.reviews.sum()
     if view == "Largest":
-        df = df.sort_values("n_reviews", ascending=False).head(15)
+        c = c.sort_values("reviews", ascending=False)
     else:
-        df = df[df.n_reviews >= min_reviews].sort_values("positive_share", ascending=(view == "Most negative")).head(10)
-    if df.empty:
-        ui.show(ui.empty_state("No categories match", f"No category has at least {num(min_reviews)} reviews."))
+        c = c.sort_values("share", ascending=(view == "Most negative"))
+    top = c.head(10)
+    if category != ALL_CATEGORIES and category not in top.category.values:   # always show the chosen one
+        top = pd.concat([top, c[c.category == category]])
+    rows = [(r.category, f"{num(r.reviews)} reviews", r.reviews, r.share) for r in top.itertuples()]
+    ui.show(_rank_rows(rows, avg, highlight=category))
+
+
+def _explorer_stars(keep, category: str) -> None:
+    table = data.load_v2("star_distribution")
+    note = " (all categories: this table is not split by category)" if category != ALL_CATEGORIES else ""
+    ui.show('<div class="ex-block"><div class="h3">Star distribution</div>'
+            f'<p class="small how">Reviews per star rating in the selected years and states{note}. '
+            'Three-star reviews were removed in Phase 1.</p></div>')
+    if not table.ok:
+        ui.show(ui.empty_state("Stars have no data", table.detail))
         return
-    rows = [(r.category, f"{r.avg_stars:.2f}★", r.n_reviews, r.positive_share) for r in df.itertuples()]
-    lo = min(df.positive_share.min(), _overall_share()) - 0.03
-    hi = max(df.positive_share.max(), _overall_share()) + 0.03
-    note = ""
-    if not table.complete:
-        note = ui.empty_state("Showing the categories printed in the notebook",
-                              "The full export has all 1,312 categories. These lists are the notebook's top 15 by "
-                              "reviews and the 10 most negative and most positive categories with at least 50,000 reviews.")
-    elif view != "Largest":
-        note = f'<p class="small" style="margin-top:10px">Categories with at least {num(min_reviews)} reviews.</p>'
-    ui.show(_rank_list(rows, (lo, hi)) + (f'<div style="margin-top:12px">{note}</div>' if note else "")
-            + ui.source_note(table))
+    s = keep(table.df.assign(year=lambda t: t.year.astype(int))).groupby("stars")["reviews"].sum()
+    if s.empty:
+        ui.show(ui.empty_state("No reviews match", "No reviews in these years and states."))
+        return
+    total, top = s.sum(), s.max()
+    rows = "".join(
+        f'<div class="ladder-row" style="--k:{i}"><span class="lbl">{"★" * int(stars)}'
+        f'<span class="lbl-n">{int(stars)} stars</span></span>'
+        f'<span class="hbar"><i style="--w:{n / top * 100:.1f}%;--c:{"var(--pos)" if stars >= 4 else "var(--neg)"}"></i></span>'
+        f'<span class="v">{compact(n)}<small>{pct(n / total)}</small></span>'
+        f'<span class="tag">{"Positive" if stars >= 4 else "Negative"}</span></div>'
+        for i, (stars, n) in enumerate(sorted(s.items(), reverse=True)))
+    ui.show(f'<div class="ladder" role="img" aria-label="Reviews per star rating">{rows}</div>'
+            '<p class="small how">How to read: each bar is the number of reviews with that rating; the percentage is '
+            'its share of the selection.</p>')
