@@ -19,7 +19,7 @@ The app only reads and adds up the small exported tables in `assets/`.
 
 ```
 run_dashboard.py           # start the app (uses .venv if present, else the current Python)
-packages.txt               # Java for Spark on Streamlit Community Cloud
+packages.txt               # Java 21 for Spark on Streamlit Community Cloud (openjdk-21-jre-headless)
 .streamlit/
 ├── config.toml            # theme, fonts, static serving
 ├── secrets.toml.example   # copy to secrets.toml (git-ignored) and add GROQ_API_KEY
@@ -68,7 +68,7 @@ The LLM modes try `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3
 
 ## Setup (Windows, as on our laptop)
 
-1. **Java 17** (once): `winget install Microsoft.OpenJDK.17`, then set `JAVA_HOME` (e.g. `C:\Program Files\Microsoft\jdk-17.0.21.102-hotspot`). It must be a full JDK, because the Windows file-system adapter is compiled once with `javac`.
+1. **Java 17** (once): `winget install Microsoft.OpenJDK.17`, then set `JAVA_HOME` (e.g. `C:\Program Files\Microsoft\jdk-17.0.21.102-hotspot`). It must be a full JDK, because the Windows file-system adapter is compiled once with `javac`. Spark 4.0 supports Java 17 and 21: the local machine uses 17, and Streamlit Cloud uses 21 (see `DEPLOYMENT.md`).
 2. **Python environment** (once). PySpark 4.0.5 does not support Python 3.14, so use Python 3.11. If `pip.exe` is blocked by a policy, use `python -m pip`.
    ```powershell
    conda create -n yelp-dash python=3.11 -y
@@ -103,6 +103,7 @@ How the tests behave on other machines:
 | Symptom | Cause | Fix |
 |---|---|---|
 | `pip.exe` "blocked by an Application Control policy" | Windows policy blocks some launchers | `python -m pip …` |
+| Cloud build: `Package openjdk-17-jre-headless has no installation candidate` | Streamlit Cloud runs Debian trixie, which only packages Java 21 | Use `openjdk-21-jre-headless` in `packages.txt` |
 | `ImportError: DLL load failed … blocked by an Application Control policy` (pandas), now and then | Smart App Control could not check an unsigned file in time | Run the command again; it is intermittent |
 | PySpark does not start on Python 3.14 | Too new for PySpark 4.0.5 | conda env `yelp-dash` with Python 3.11 |
 | "Could not build the Windows file-system adapter … Invalid filename …\??? ??????\…" | `javac` cannot read paths with Arabic letters | Fixed: the adapter is compiled in `C:\spark_tmp` (change with `SPARK_ASCII_DIR`) |

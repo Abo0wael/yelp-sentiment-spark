@@ -2,6 +2,8 @@
 
 Big Data project using **Apache Spark (PySpark)** and **NLP** to classify millions of Yelp reviews as **Positive** or **Negative**.
 
+🔗 **Live demo:** https://yelp-sentiment-spark.streamlit.app/
+
 - **Dataset:** [Yelp Open Dataset (Kaggle)](https://www.kaggle.com/datasets/yelp-dataset/yelp-dataset) — ~7M reviews, ~5 GB of text
 - **Labels:** 4–5 stars → Positive (1), 1–2 stars → Negative (0), 3 stars removed
 - **Environment:** Google Colab + Google Drive
@@ -13,7 +15,7 @@ Big Data project using **Apache Spark (PySpark)** and **NLP** to classify millio
 | 1. Proposal & Dataset | [`PROPOSAL.md`](PROPOSAL.md), `01_data_preparation.ipynb` | ✅ Done |
 | 2. Data Cleaning & Spark Processing | `02_spark_processing.ipynb` | ✅ Done |
 | 3. EDA & Machine Learning | EDA: `02_eda_preprocessing.ipynb` · Modeling: [`03_modeling.ipynb`](03_modeling.ipynb) | ✅ Done |
-| 4. Interactive Dashboard (Streamlit) | Data: `04_dashboard_data.ipynb` · App: [`dashboard/`](dashboard/) · LLM comparison: `05_llm_comparison.ipynb` · Deploy: [`DEPLOYMENT.md`](DEPLOYMENT.md) | ✅ Done |
+| 4. Interactive Dashboard (Streamlit) | Data: `04_dashboard_data.ipynb` · App: [`dashboard/`](dashboard/) · LLM comparison: `05_llm_comparison.ipynb` · Deploy: [`DEPLOYMENT.md`](DEPLOYMENT.md) · [Live demo](https://yelp-sentiment-spark.streamlit.app/) | ✅ Done (deployed) |
 | 5. Report & Presentation | Final report + slides | ⏳ Next |
 
 ## Phase 1 Results
@@ -199,9 +201,9 @@ Word counts calculated on PySpark across sentiment classes:
 - Positive sentiment share declined gradually over the years from ~87–89% in early platform years (2005–2006) to ~70.6% in 2021.
 - **Figure:** `figures/03_reviews_per_year.png`
 
-## Phase 4: Dashboard ✅
+## Phase 4: Dashboard ✅ (deployed)
 
-**Live demo:** _coming soon: the Streamlit Community Cloud URL goes here (see [`DEPLOYMENT.md`](DEPLOYMENT.md))._
+🔗 **Live demo:** https://yelp-sentiment-spark.streamlit.app/ (Streamlit Community Cloud, see [`DEPLOYMENT.md`](DEPLOYMENT.md))
 
 An interactive **Streamlit** dashboard ("The Meridian" design) with a **live review classifier**. Details, setup and a demo checklist: **[`dashboard/README.md`](dashboard/README.md)**.
 

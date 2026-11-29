@@ -1,5 +1,11 @@
 # Deploying the dashboard on Streamlit Community Cloud
 
+🔗 **Live app:** https://yelp-sentiment-spark.streamlit.app/
+
+**Java version.**
+- **Cloud: Java 21.** The servers now run Debian *trixie*, which has no Java 17 package, so `packages.txt` installs `openjdk-21-jre-headless`.
+- **Local Windows: Java 17 is fine.** Spark 4.0 supports both Java 17 and Java 21.
+
 **Why Streamlit Community Cloud, and not Vercel?** Vercel runs static sites and short serverless functions. A Streamlit app is a long-running Python server that keeps a WebSocket open to each browser, and our Spark mode also needs a Java process. Streamlit Community Cloud runs exactly this kind of app, and it is free.
 
 > These steps follow the Streamlit Community Cloud interface as we know it. The documentation site could not be reached while this file was written, so if a label or limit in the web interface looks different, trust the interface and the official docs: <https://docs.streamlit.io/deploy/streamlit-community-cloud>.
@@ -10,7 +16,7 @@
 |---|---|---|
 | App code | `dashboard/` (entry point `dashboard/app.py`) | small |
 | Python packages | `dashboard/requirements.txt` (next to the entry point) | – |
-| Java for Spark | `packages.txt` at the repository root (`openjdk-17-jre-headless`) | – |
+| Java for Spark | `packages.txt` at the repository root (`openjdk-21-jre-headless`) | – |
 | Theme, fonts, static files | `.streamlit/config.toml` at the repo root, `dashboard/static/` | 0.3 MB |
 | 10 aggregated Spark tables | `dashboard/assets/data/` | 0.2 MB |
 | Trained Spark PipelineModel | `dashboard/assets/sentiment_model/` | 1.0 MB |
@@ -62,7 +68,7 @@
 
 ### 4. First boot (what you will see)
 1. **"Your app is in the oven"** with a build log on the right:
-   - `apt-get` installs `openjdk-17-jre-headless` (from `packages.txt`);
+   - `apt-get` installs `openjdk-21-jre-headless` (from `packages.txt`);
    - `pip` installs `dashboard/requirements.txt`. PySpark is about 300 MB, so the first build takes **5–10 minutes**.
 2. The app opens on the Overview page. The top-right pill should read **"Spark exports · 1 recorded table"**:
    - the yearly table of the timeline is copied from the notebook output;
@@ -92,6 +98,13 @@ Options, from easiest:
 - **How to invite:** open the app, click **Share** (top right), and add your teammates' and instructor's e-mail addresses (they need a Streamlit / GitHub / Google login).
 - **Limit:** a workspace can have only a limited number of private apps (historically one); public repositories can have unlimited public apps.
 - **For the discussion:** the shared link is `https://<your-name>.streamlit.app`. Put it in the README line "Live demo".
+
+### Troubleshooting the build
+
+| Build log message | Cause | Fix |
+|---|---|---|
+| `Package openjdk-17-jre-headless has no installation candidate` | Streamlit Cloud runs Debian trixie, which only packages Java 21 | Use `openjdk-21-jre-headless` in `packages.txt` (already done) |
+| `ModuleNotFoundError` during start | A package is missing from `dashboard/requirements.txt` | Add it there, push, and the app rebuilds |
 
 ### 7. Updating
 Every push to `main` redeploys the app automatically within a minute. To restart it by hand, use the app menu **⋮ → Reboot app**.

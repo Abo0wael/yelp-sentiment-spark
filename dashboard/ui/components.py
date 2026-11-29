@@ -224,11 +224,13 @@ def giant(parts: list[tuple[str, str]]) -> str:
 
 
 REPO_URL = "https://github.com/Abo0wael/yelp-sentiment-spark"
+LIVE_URL = "https://yelp-sentiment-spark.streamlit.app/"
 DATASET_URL = "https://www.kaggle.com/datasets/yelp-dataset/yelp-dataset"
 
 
 def footer(mode: str) -> str:
     return (f'<footer class="footer"><span>Yelp Sentiment Analytics · Big Data course project · '
             f'Data: <a href="{DATASET_URL}" target="_blank" rel="noopener">Yelp Open Dataset</a> by Yelp Inc. '
-            f'(academic, non-commercial use) · <a href="{REPO_URL}" target="_blank" rel="noopener">Code on GitHub</a></span>'
+            f'(academic, non-commercial use) · <a href="{REPO_URL}" target="_blank" rel="noopener">Code on GitHub</a>'
+            f' · <a href="{LIVE_URL}" target="_blank" rel="noopener">Live demo</a></span>'
             f'<span>{esc(mode)} · Apache Spark 4.0.5 · Streamlit</span></footer>')
