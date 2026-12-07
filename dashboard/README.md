@@ -6,7 +6,7 @@ The Streamlit dashboard for **Sentiment Analysis of Yelp Reviews at Scale** ("Th
 |---|---|
 | **Overview** | The data story (74.4% split, stars → labels, yearly timeline, review length, state map), then an **explorer with filters** (years, states, category). The explorer shows KPIs, reviews per year with positive share, positive share by state with a minimum-reviews threshold, top cities, category comparison and star distribution. |
 | **Model Results** | Comparison table, metrics side by side, confusion matrix per model, strongest words, key findings, cross-validation, error cases, demo sentences |
-| **Try It Yourself** | Three modes: **Spark Model (English)**, **LLM – Multilingual** (Groq, fallback chain) and **Compare Both** |
+| **Try It Yourself** | Three modes: **Spark Model** (any language: translated to English by the Groq LLM first), **LLM – Multilingual** (Groq, fallback chain) and **Compare Both** |
 | **About** | Phases, one sentence through the Spark pipeline, why Spark, data quality, FAQ, trained model vs LLM, LLM fallback, team, what this installation can see |
 
 **Big Data rule.** Every number comes from Spark:
@@ -30,6 +30,7 @@ dashboard/
 │   ├── spark_model.py     # Spark PipelineModel: load, predict, word contributions; picks the engine
 │   ├── exported_model.py  # pure-Python copy of the model's inference (used only if Spark cannot start)
 │   ├── llm.py             # Groq client: prompt (incl. Franco-Arabic), strict JSON, fallback chain
+│   ├── translator.py      # any language -> English for the Spark model (same Groq client and chain)
 │   └── windows_fs/        # tiny Hadoop file system so Spark reads local files on Windows without hadoop.dll
 ├── core/                  # config (paths, settings), data loading, facts, examples, language hints, formats
 ├── ui/                    # HTML components and motion.js
@@ -66,6 +67,19 @@ The LLM modes try `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3
 - **Caching:** the same text is served from a 1-hour cache, so re-clicking an example costs no tokens.
 - **What you see:** the card shows *Answered by <model>*, and a grey "(fallback — primary model was rate-limited)" note when a fallback answered. If all models are busy, it says when to retry, and the Spark model keeps working.
 
+## Multilingual input
+
+In the **Spark Model** mode a review can be written in any language: **Groq LLM translates it to English → the Spark model predicts on the English text.**
+
+- **Review language** selector: Auto-detect (default), English, Arabic, Egyptian Arabic, Franco-Arabic (Arabizi), French, Spanish, German, Italian, Turkish, Chinese, Japanese, Korean, Hindi, Russian. Choose Franco-Arabic explicitly: auto-detect cannot recognise Arabic written in Latin letters, and the chosen language is passed to the model in the prompt.
+- **Translation** (`engines/translator.py`): faithful and literal, temperature 0, no summarising or softening; it keeps negations, intensifiers, sarcasm and the meaning of emojis. The answer must be strict JSON `{"detected_language", "translation"}`; an invalid answer is retried once, then the attempt fails gracefully.
+- **No translation for English:** when *English* is selected, or Auto-detect is confident (langdetect ≥ 0.80 English and not Franco-Arabic, `core/language_hints.py`).
+- **Shared client:** the same Groq model fallback chain, rate-limit memory and "no fallback on 401/403" rule as the LLM mode (`llm.build_body`, `llm.run_chain`). Successful translations are cached for 1 hour.
+- **What you see:** the language (*auto-detected* or *selected*) on the card, and an expander **English translation (what the model saw)**.
+- **Fallback:** without Groq (no key, all models rate-limited, network error) the Spark model classifies the **original text**, and a warning says that translation was unavailable.
+
+![Egyptian Arabic review, translated, then classified by the Spark model](../docs/screenshots/30_multilingual_egyptian_arabic.png)
+
 ## Setup (Windows, as on our laptop)
 
 1. **Java 17** (once): `winget install Microsoft.OpenJDK.17`, then set `JAVA_HOME` (e.g. `C:\Program Files\Microsoft\jdk-17.0.21.102-hotspot`). It must be a full JDK, because the Windows file-system adapter is compiled once with `javac`. Spark 4.0 supports Java 17 and 21: the local machine uses 17, and Streamlit Cloud uses 21 (see `DEPLOYMENT.md`).
@@ -89,7 +103,7 @@ The LLM modes try `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3
 
 ```powershell
 python -m pip install -r dashboard/requirements-dev.txt
-python -m pytest dashboard/tests -v                 # 67 tests: data, language hints, Spark, parity, LLM (+ mocked fallback)
+python -m pytest dashboard/tests -v                 # 95 tests: data, language hints, Spark, parity, LLM (+ mocked fallback), translator (mocked)
 python -m playwright install chromium               # once
 python dashboard/tests/ui_check.py                  # every page and chip, 1440 px + 768 px, screenshots in docs/screenshots/
 ```
@@ -124,7 +138,7 @@ How the tests behave on other machines:
    - in the word chart, point at *not disappointed* (positive) vs *not good* (negative).
 3. **Try It:**
    - **Spark** with *Not good* and *Sarcasm*: show the words that influenced the decision;
-   - **Spark** with *Français* or *Franco*: show the "English only" warning;
+   - **Spark** with *العربية* or *中文* (Auto-detect), and *Franco* with the language set to **Franco-Arabic (Arabizi)**: the review is translated, open *English translation (what the model saw)*;
    - **LLM** with *中文*, *العربية*, *Franco*: detected language, translation, *Answered by*;
    - **Compare Both** with *Franco*: Spark reads the LLM's translation, and the Agree / Disagree banner appears.
 4. **About:** trained model vs LLM (96.5% vs 99.5% on 200 reviews, ≈ 23 h vs ≈ 35 days for 6.3M), with the honest caveats.

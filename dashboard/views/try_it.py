@@ -10,7 +10,7 @@ import streamlit as st
 from core import examples
 from core.fmt import esc, num
 from core.language_hints import spark_input_warning
-from engines import llm, spark_model
+from engines import llm, spark_model, translator
 from ui import components as ui
 
 MODES = ["Spark Model (English)", "LLM – Multilingual", "Compare Both"]
@@ -65,6 +65,11 @@ def _clear_provenance() -> None:
     st.session_state.provenance = ""
 
 
+def _remember_language() -> None:
+    """Keep the chosen review language when the selector is hidden (other mode or other page)."""
+    st.session_state.review_lang_saved = st.session_state.review_lang
+
+
 def _remember_mode() -> None:
     """Keep the chosen mode when the user visits another page (Streamlit forgets the state of
     widgets that are not drawn) and when the selected option is clicked again (which unselects it)."""
@@ -100,9 +105,10 @@ def render() -> None:
     st.session_state.setdefault("provenance", "")
 
     ui.show(ui.opener("Live classification with Spark MLlib and a Groq LLM", ["Read a review", "the way the model does"],
-                      "Type a review in any language, or pick an example. The Spark model is the one trained on "
-                      "6.3M Yelp reviews; the LLM handles other languages. Each answer lands on the same line, "
-                      "from Negative to Positive.", cls="try-open"))
+                      "Type a review in any language, or pick an example. The Spark model, trained on 6.3M "
+                      "English Yelp reviews, reads it after the Groq LLM translates it to English; the LLM mode "
+                      "classifies it directly. Each answer lands on the same line, from Negative to Positive.",
+                      cls="try-open"))
 
     st.session_state.setdefault("mode_saved", SPARK)          # Spark is the default mode
     if st.session_state.get("mode") is None:
@@ -119,6 +125,8 @@ def render() -> None:
         chips.append(_engine_chip("LLM", llm_status))
     ui.show(f'<div class="engine-row">{"".join(chips)}</div><p class="mode-desc">{_mode_description(mode)}</p>')
 
+    if mode == SPARK:
+        _language_select()
     _composer()
 
     results = st.container(key="results")
@@ -138,7 +146,8 @@ def render() -> None:
             if last["text"] != st.session_state.review.strip():
                 ui.show('<p class="mode-desc" style="margin-top:22px">These results are for the previous text. '
                         'Press Analyze to update them.</p>')
-            _show(last["mode"], last["text"], last.get("spark"), last.get("llm"), last.get("translated", False))
+            _show(last["mode"], last["text"], last.get("spark"), last.get("llm"), last.get("translated", False),
+                  last.get("translation"))
 
 
 def _engine_chip(name: str, status) -> str:
@@ -150,14 +159,25 @@ def _mode_description(mode: str) -> str:
     chain = llm.models()
     if mode == SPARK:
         return ("Logistic Regression pipeline from Phase 3 (TF-IDF over 20,000 words and 20,000 word pairs), "
-                "running locally on Apache Spark. English only: the Phase 2 cleaner keeps the letters a–z. "
-                "No internet needed; about 1 s per review on a laptop.")
+                "trained on English Yelp reviews and running on Apache Spark. Write in any language: the Groq LLM "
+                "first translates the review to English, then the Spark model predicts on the English text. "
+                "English reviews go straight to the model.")
     if mode == LLM:
         fallback = f", with {len(chain) - 1} fallback model{'s' if len(chain) > 2 else ''}" if len(chain) > 1 else ""
         return (f"Large language model via the Groq API ({esc(chain[0])}{fallback}). Any language, including "
                 "Franco-Arabic. Needs internet and an API key; about 1 s per review.")
     return ("Runs the LLM first. Then the Spark model reads the original text if it is English, or the LLM’s "
             "English translation if it is not, and the page shows whether the two agree.")
+
+
+def _language_select() -> None:
+    st.session_state.setdefault("review_lang_saved", translator.AUTO)
+    if st.session_state.get("review_lang") not in translator.LANGUAGES:
+        st.session_state.review_lang = st.session_state.review_lang_saved
+    with st.container(key="lang-wrap"):
+        st.selectbox("Review language", translator.LANGUAGES, key="review_lang", on_change=_remember_language,
+                     help="Auto-detect works for most languages. Choose Franco-Arabic (Arabizi) for Arabic written "
+                          "in Latin letters: a language detector cannot recognise it.")
 
 
 def _composer() -> None:
@@ -236,7 +256,7 @@ def _spark_input(text: str, llm_out) -> tuple[str, bool]:
 
 
 def _run(results, mode: str, text: str) -> None:
-    spark_out = llm_out = None
+    spark_out = llm_out = translation = None
     translated = False
     spark_text = text          # what the Spark model reads (the translation in Compare mode, if any)
     with results:
@@ -259,25 +279,33 @@ def _run(results, mode: str, text: str) -> None:
         else:
             slot = st.empty()
             if mode == SPARK:
+                source_lang = st.session_state.get("review_lang") or st.session_state.get("review_lang_saved", translator.AUTO)
+                if translator.needs_translation(text, source_lang):
+                    slot.html(_skeleton("Spark model", "Translating the review to English with the Groq LLM…"),
+                              unsafe_allow_javascript=True)
+                translation = translator.translate_to_english(text, source_lang)
+                spark_text = translation.text
                 slot.html(_skeleton("Spark model", _spark_note()), unsafe_allow_javascript=True)
-                spark_out = _run_spark(text)
-                slot.html(_spark_card(text, spark_out, fresh=True), unsafe_allow_javascript=True)
+                spark_out = _run_spark(spark_text)
+                slot.html(_spark_card(spark_text, spark_out, fresh=True, translation=translation),
+                          unsafe_allow_javascript=True)
+                _translation_expander(translation)
             else:
                 slot.html(_skeleton("LLM · Multilingual", "Asking the Groq API…"), unsafe_allow_javascript=True)
                 llm_out = _run_llm(text)
                 slot.html(_llm_card(text, llm_out, fresh=True), unsafe_allow_javascript=True)
-        popup = _result_popup(mode, spark_text, spark_out, llm_out)
+        popup = _result_popup(mode, spark_text, spark_out, llm_out, translation)
         if popup:
             ui.show(popup)
     if spark_out and spark_out[0] == "ok":
         st.session_state.spark_warm = True
     st.session_state.last = {"mode": mode, "text": text, "spark": spark_out, "llm": llm_out, "at": time.time(),
-                             "translated": translated}
+                             "translated": translated, "translation": translation}
 
 
 # ---------------------------------------------------------------- result pop-up
 
-def _result_popup(mode: str, text: str, spark_out, llm_out) -> str | None:
+def _result_popup(mode: str, text: str, spark_out, llm_out, translation=None) -> str | None:
     """A short floating verdict shown once after a successful analysis (motion.js places it
     on top of the page for 2 seconds). Rendered only from _run, never for errors, loading
     or re-renders of an earlier result."""
@@ -285,8 +313,12 @@ def _result_popup(mode: str, text: str, spark_out, llm_out) -> str | None:
     if spark_out and spark_out[0] == "ok":
         r = spark_out[1]
         confidence = r.p_positive if r.label == "Positive" else 1 - r.p_positive
-        hint = spark_input_warning(text, r.kept_letters)
-        caution = "Read with caution: this review is not in English" if hint else ""
+        if translation is not None:          # Spark mode: the review was translated first (or could not be)
+            caution = "Translation unavailable: the model read the original text" \
+                if translation.status == "unavailable" else ""
+        else:
+            hint = spark_input_warning(text, r.kept_letters)
+            caution = "Read with caution: this review is not in English" if hint else ""
         items.append(("Spark model", r.label, confidence, caution))
     if llm_out and llm_out[0] == "ok":
         r = llm_out[1]
@@ -337,7 +369,7 @@ def _spark_note() -> str:
     return "Starting Spark and loading the model. The first run takes longer."
 
 
-def _show(mode, text, spark_out, llm_out, translated: bool = False) -> None:
+def _show(mode, text, spark_out, llm_out, translated: bool = False, translation=None) -> None:
     ui.show('<div class="result-stage"><div class="beam" aria-hidden="true"></div></div>')
     if mode == BOTH:
         spark_text, translated = _spark_input(text, llm_out) if translated else (text, False)
@@ -348,7 +380,9 @@ def _show(mode, text, spark_out, llm_out, translated: bool = False) -> None:
         with right:
             ui.show(_llm_card(text, llm_out))
     elif mode == SPARK:
-        ui.show(_spark_card(text, spark_out))
+        spark_text = translation.text if translation else text
+        ui.show(_spark_card(spark_text, spark_out, translation=translation))
+        _translation_expander(translation)
     else:
         ui.show(_llm_card(text, llm_out))
 
@@ -406,7 +440,29 @@ def _contributions_section(contributions: dict) -> str:
             'Negative.</p></div>')
 
 
-def _spark_card(text: str, out, fresh: bool = False, translated: bool = False) -> str:
+def _translation_warning(translation) -> str:
+    """Spark mode: the warning shown when the review could not be translated."""
+    if translation is None or translation.status != "unavailable":
+        return ""
+    return (f'<div class="r-warn">{esc(translation.note)} The model was trained on English reviews, so if this '
+            'review is not in English, read the answer with caution. Try again in a moment, or use the LLM '
+            'mode.</div>')
+
+
+def _translation_expander(translation) -> None:
+    """Spark mode: the English text the model actually read."""
+    if translation is None or not translation.translated:
+        return
+    source = "cached translation, no new API call" if translation.cached else \
+        f"translated by {translation.model} in {translation.seconds:.2f} s"
+    with st.expander("English translation (what the model saw)"):
+        ui.show(f'<div class="xlat"><p>{esc(translation.text)}</p>'
+                f'<p class="xlat-src">{esc(translation.language_label)} → English · {esc(source)}</p></div>')
+
+
+def _spark_card(text: str, out, fresh: bool = False, translated: bool = False, translation=None) -> str:
+    """translated: Compare mode, Spark read the LLM's translation. translation: Spark mode, the result of
+    engines/translator.py (the review was translated to English first, or could not be)."""
     if out is None:
         return ""
     title = "Spark model · on the LLM's English translation" if translated else "Spark model · English"
@@ -416,15 +472,24 @@ def _spark_card(text: str, out, fresh: bool = False, translated: bool = False) -
     r = value
     pos = r.label == "Positive"
     color = "var(--pos)" if pos else "var(--neg)"
-    hint = spark_input_warning(text, r.kept_letters)
-    warn = f'<div class="r-warn">{esc(hint[1])}</div>' if hint else ""
+    if translation is not None:
+        warn = _translation_warning(translation)    # the old "English only" warning does not apply here
+    else:
+        hint = spark_input_warning(text, r.kept_letters)
+        warn = f'<div class="r-warn">{esc(hint[1])}</div>' if hint else ""
+    lang_tags = '<span class="tagp">Trained on English Yelp reviews</span>'
+    if translation is not None:
+        lang_tags += f'<span class="tagp">{esc(translation.language_label)}</span>'
+        if translation.translated:
+            lang_tags += '<span class="tagp">Translated to English</span>'
     exported = r.engine == spark_model.ENGINE_EXPORTED
     engine = f'<span class="engine-tag{" exported" if exported else ""}">Engine: {esc(r.engine)}</span>'
     where = "Exported Spark weights, pure Python" if exported else "Apache Spark, local"
-    heading = "Spark (on translated text)" if translated else "Spark model · Logistic Regression"
+    heading = "Spark (on translated text)" if translated or (translation and translation.translated) \
+        else "Spark model · Logistic Regression"
     return (f'<article {_card_attrs("result " + ("pos" if pos else "neg"), fresh)}>'
             f'<div class="r-head"><div><div class="r-engine">{heading}</div>{_verdict(r.label, fresh)}'
-            f'<div class="r-lang"><span class="tagp">Trained on English Yelp reviews</span></div>{engine}</div>'
+            f'<div class="r-lang">{lang_tags}</div>{engine}</div>'
             f'<div class="conf">{_conf_ring(r.p_positive, color, fresh)}<div class="conf-in">'
             f'<div class="cv-num">{ui.count(r.p_positive, 2, start=0.5, dur=1100) if fresh else format(r.p_positive, ".2f")}</div>'
             f'<div class="k">P(positive)</div></div></div></div>'

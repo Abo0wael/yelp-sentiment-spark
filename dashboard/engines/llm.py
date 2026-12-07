@@ -17,6 +17,8 @@ API key: GROQ_API_KEY from the environment or Streamlit secrets (.streamlit/secr
 the Secrets box on Streamlit Community Cloud). It is only sent to the Groq endpoint in the
 Authorization header and is never displayed, logged or cached.
 The page keeps the same interface as before: status(), classify() and the LLMResult fields.
+engines/translator.py reuses the same request builder, fallback chain and rate-limit memory
+(build_body, run_chain, blocked_until), so both features share one Groq client.
 """
 
 from __future__ import annotations
@@ -44,16 +46,19 @@ DEFAULT_RATE_LIMIT_WAIT = 60   # seconds to skip a rate-limited model when Groq 
 # US$ per 1 million tokens (input, output), Groq docs 2026-11-23. Only used for cost estimates (05 notebook).
 PRICES_PER_MILLION = {"openai/gpt-oss-120b": (0.15, 0.60), "openai/gpt-oss-20b": (0.075, 0.30)}
 
-SYSTEM_PROMPT = """You are a sentiment classifier for customer reviews of businesses (restaurants, shops, services).
-The review can be written in ANY language.
-
-IMPORTANT - Franco-Arabic (also called Arabizi):
+# Shared with engines/translator.py: how Franco-Arabic (Arabizi) is written.
+FRANCO_ARABIC_NOTE = """Franco-Arabic (also called Arabizi):
 Many Arabic speakers, especially Egyptians, write Arabic with Latin letters and use digits for Arabic
 sounds that have no Latin letter: 2 = ء (hamza), 3 = ع (ain), 5 = خ (kha), 7 = ح (ha), 8 = ق (qaf), 9 = ص (sad).
 This is real Arabic, NOT English and NOT gibberish. Examples:
 - "el akl kan gamed awy" = "The food was really great" (Positive)
 - "el service wehesh w mesh hargaa tany" = "The service is bad and I will not come back" (Negative)
-- "el as3ar ghalya shwaya bas el makan 7elw" = "The prices are a bit high but the place is nice" (Positive)
+- "el as3ar ghalya shwaya bas el makan 7elw" = "The prices are a bit high but the place is nice" (Positive)"""
+
+SYSTEM_PROMPT = """You are a sentiment classifier for customer reviews of businesses (restaurants, shops, services).
+The review can be written in ANY language.
+
+IMPORTANT - """ + FRANCO_ARABIC_NOTE + """
 For such text set "language" to "Arabic" and "is_franco_arabic" to true.
 
 Rules:
@@ -245,28 +250,39 @@ def _post(body: dict, key: str) -> requests.Response:
     return _SESSION.post(_endpoint(), headers=headers, json=body, timeout=(CONNECT_TIMEOUT, TIMEOUT_SECONDS))
 
 
-def _request_body(model: str, review: str, short_prompt: bool) -> dict:
-    prompt = SHORT_SYSTEM_PROMPT if short_prompt else SYSTEM_PROMPT
-    body = {"model": model, "temperature": 0, "max_completion_tokens": 1024,
-            "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": review}]}
+def build_body(model: str, system_prompt: str, user_text: str, schema: dict, schema_name: str,
+               max_tokens: int = 1024) -> dict:
+    """Request body for one model, temperature 0, with JSON output (shared with engines/translator.py)."""
+    body = {"model": model, "temperature": 0, "max_completion_tokens": max_tokens,
+            "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_text}]}
     if model in STRICT_SCHEMA_MODELS:
         body["response_format"] = {"type": "json_schema",
-                                   "json_schema": {"name": "review_sentiment", "strict": True, "schema": RESULT_SCHEMA}}
+                                   "json_schema": {"name": schema_name, "strict": True, "schema": schema}}
         body["reasoning_effort"] = "low"     # gpt-oss "thinks" first; low is enough here and faster
     else:
         # JSON-object mode guarantees valid JSON but not our fields: put the schema in the prompt
         body["response_format"] = {"type": "json_object"}
-        body["messages"][0]["content"] += "\n\nThe JSON object must follow this JSON schema exactly:\n" + json.dumps(RESULT_SCHEMA)
+        body["messages"][0]["content"] += "\n\nThe JSON object must follow this JSON schema exactly:\n" + json.dumps(schema)
     return body
 
 
+def _request_body(model: str, review: str, short_prompt: bool) -> dict:
+    prompt = SHORT_SYSTEM_PROMPT if short_prompt else SYSTEM_PROMPT
+    return build_body(model, prompt, review, RESULT_SCHEMA, "review_sentiment")
+
+
 def ask_model(model: str, text: str, key: str, short_prompt: bool = False) -> dict:
-    """One call to one model. Returns {"ok": True, "data", "seconds", "usage"} or
-    {"ok": False, "kind", "reason", "wait"} with kind in rate_limit, server, timeout, invalid_json,
-    auth, connection, other."""
+    """One sentiment call to one model (see ask)."""
+    return ask(_request_body(model, text.strip()[:MAX_CHARS], short_prompt), key, parse_answer)
+
+
+def ask(body: dict, key: str, parse) -> dict:
+    """One call to one model; parse(content) checks the answer and raises ValueError when it is wrong.
+    Returns {"ok": True, "data", "seconds", "usage"} or {"ok": False, "kind", "reason", "wait"} with kind
+    in rate_limit, server, timeout, invalid_json, auth, connection, other."""
     started = time.perf_counter()
     try:
-        response = _post(_request_body(model, text.strip()[:MAX_CHARS], short_prompt), key)
+        response = _post(body, key)
     except requests.Timeout:
         return {"ok": False, "kind": "timeout", "reason": f"no answer within {TIMEOUT_SECONDS} s"}
     except requests.RequestException as exc:
@@ -286,7 +302,7 @@ def ask_model(model: str, text: str, key: str, short_prompt: bool = False) -> di
         return {"ok": False, "kind": "other", "reason": f"HTTP {code} · request rejected"}
     try:
         payload = response.json()
-        data = parse_answer(payload["choices"][0]["message"].get("content", ""))
+        data = parse(payload["choices"][0]["message"].get("content", ""))
     except (ValueError, KeyError, TypeError, IndexError) as exc:
         return {"ok": False, "kind": "invalid_json", "reason": f"unreadable answer ({exc})"[:140]}
     usage = payload.get("usage") or {}
@@ -296,30 +312,46 @@ def ask_model(model: str, text: str, key: str, short_prompt: bool = False) -> di
 
 # ---------------------------------------------------------------- the fallback chain (used by the page)
 
-def classify(text: str) -> LLMResult:
-    """Try the models in order; raise LLMUnavailable (no key / key rejected / no internet) or
-    LLMFailed (every model failed or is rate-limited)."""
+@dataclass(frozen=True)
+class ChainAnswer:
+    data: dict                  # what parse() returned
+    model: str                  # the model that answered
+    seconds: float              # total time including fallbacks
+    attempts: tuple[Attempt, ...]
+    usage: tuple[int, int]
+
+
+def run_chain(make_body, parse, max_invalid_json: int | None = None) -> ChainAnswer:
+    """The fallback chain, shared by classify() and engines/translator.py.
+
+    make_body(model) builds the request, parse(content) checks the answer. Models are tried in order;
+    raises LLMUnavailable (no key / key rejected / no internet: never falls back) or LLMFailed.
+    max_invalid_json: None = an invalid answer moves on to the next model (classify); a number = how many
+    invalid answers are allowed in total: after an invalid answer the SAME model is asked again, and when
+    the limit is reached the chain stops (the translator: one retry, then fail gracefully)."""
     key = _api_key()
     if not key:
         raise LLMUnavailable(status())
     chain, attempts = models(), []
+    invalid = 0
     started = time.perf_counter()
     for model in chain:
         if time.time() < blocked_until.get(model, 0):
             wait = blocked_until[model] - time.time()
             attempts.append(Attempt(model, False, f"skipped: rate-limited for about {wait:.0f} s more", "skipped"))
             continue
-        answer = ask_model(model, text, key)
-        if answer["ok"]:
-            d = answer["data"]
-            attempts.append(Attempt(model, True))
-            is_english = d["language"].lower().startswith("english") and not d["is_franco_arabic"]
-            return LLMResult(label=d["sentiment"], confidence=d["confidence"], language=d["language"],
-                             is_english=is_english,
-                             translation=None if is_english or not d["english_translation"] else d["english_translation"],
-                             reasoning=d["reason"], model=model, seconds=time.perf_counter() - started,
-                             attempts=tuple(attempts), is_franco_arabic=d["is_franco_arabic"], usage=answer["usage"])
-        attempts.append(Attempt(model, False, answer["reason"], answer["kind"]))
+        while True:
+            answer = ask(make_body(model), key, parse)
+            if answer["ok"]:
+                attempts.append(Attempt(model, True))
+                return ChainAnswer(answer["data"], model, time.perf_counter() - started, tuple(attempts),
+                                   answer["usage"])
+            attempts.append(Attempt(model, False, answer["reason"], answer["kind"]))
+            if answer["kind"] != "invalid_json" or max_invalid_json is None:
+                break
+            invalid += 1
+            if invalid >= max_invalid_json:
+                raise LLMFailed(attempts)          # retried once already: give up cleanly
         if answer["kind"] == "rate_limit":
             blocked_until[model] = time.time() + answer["wait"]
         if answer["kind"] == "auth":
@@ -334,6 +366,20 @@ def classify(text: str) -> LLMResult:
             raise LLMFailed(attempts)          # e.g. HTTP 404/413: another model would not fix the request
     waits = [blocked_until[m] - time.time() for m in chain if blocked_until.get(m, 0) > time.time()]
     raise LLMFailed(attempts, retry_in=min(waits) if waits else None)
+
+
+def classify(text: str) -> LLMResult:
+    """Try the models in order; raise LLMUnavailable (no key / key rejected / no internet) or
+    LLMFailed (every model failed or is rate-limited)."""
+    review = text.strip()[:MAX_CHARS]
+    answer = run_chain(lambda model: _request_body(model, review, False), parse_answer)
+    d = answer.data
+    is_english = d["language"].lower().startswith("english") and not d["is_franco_arabic"]
+    return LLMResult(label=d["sentiment"], confidence=d["confidence"], language=d["language"],
+                     is_english=is_english,
+                     translation=None if is_english or not d["english_translation"] else d["english_translation"],
+                     reasoning=d["reason"], model=answer.model, seconds=answer.seconds,
+                     attempts=answer.attempts, is_franco_arabic=d["is_franco_arabic"], usage=answer.usage)
 
 
 # ---------------------------------------------------------------- single model, plain dict (05 notebook)

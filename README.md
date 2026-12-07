@@ -218,7 +218,7 @@ An interactive **Streamlit** dashboard ("The Meridian" design) with a **live rev
 - **Try It Yourself, three modes:**
   1. **Spark Model (English):**
      - The saved `PipelineModel`, with P(positive) and the **words that influenced the decision** (coefficient × TF-IDF).
-     - Warns when a review is not English (other scripts, Franco-Arabic, other languages).
+     - **Any language:** a review in another language is first translated to English by the Groq LLM, then the Spark model predicts (see *Multilingual input* below).
   2. **LLM – Multilingual:**
      - Groq API with a **fallback chain** `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3.8-27b`.
      - Moves on only on a rate limit, a server error, a timeout or invalid JSON.
@@ -231,6 +231,20 @@ An interactive **Streamlit** dashboard ("The Meridian" design) with a **live rev
   - Locally, predictions run on the **Spark PipelineModel**.
   - On a cloud server where Java/Spark cannot start, the app uses the **same model's exported weights** in pure Python (`scripts/export_model_weights.py`) and labels the engine honestly.
   - A parity test proves identical answers on 216 texts (largest probability difference 3e-16).
+
+### Multilingual input
+
+The Spark model was trained on English Yelp reviews. In the **Spark Model** mode you can still write in **any language**:
+
+1. Choose the **Review language** (or keep *Auto-detect*).
+2. The Groq LLM translates the review to English (`dashboard/engines/translator.py`). It is a faithful, literal translation at temperature 0 that keeps negations, intensifiers, sarcasm and the meaning of emojis, and returns strict JSON.
+3. The **Spark model predicts on the English text**. The card shows the detected or selected language, and an expander shows *the English translation (what the model saw)*.
+
+- **Supported languages:** Auto-detect (default), English, Arabic, Egyptian Arabic, Franco-Arabic (Arabizi), French, Spanish, German, Italian, Turkish, Chinese, Japanese, Korean, Hindi, Russian. Auto-detect handles most languages; for Franco-Arabic choose it explicitly, because a language detector cannot recognise Arabic written in Latin letters.
+- **English is not translated:** if *English* is selected, or Auto-detect is confident the text is English (langdetect ≥ 0.80, not Franco-Arabic), it goes straight to the model, with no API call.
+- **Fallback:** the translator uses the same Groq client, model fallback chain and rate-limit handling as the LLM mode, and successful translations are cached for an hour. If Groq is unavailable (no key, every model rate-limited, network error), the app classifies the **original text** and shows a clear warning; it never crashes. The LLM mode is unchanged.
+
+![Multilingual input: an Egyptian Arabic review translated to English, then classified by the Spark model](docs/screenshots/30_multilingual_egyptian_arabic.png)
 
 ### Trained Spark model vs LLM (`05_llm_comparison.ipynb`)
 
