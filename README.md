@@ -4,19 +4,25 @@ Big Data project using **Apache Spark (PySpark)** and **NLP** to classify millio
 
 🔗 **Live demo:** https://yelp-sentiment-spark.streamlit.app/
 
-- **Dataset:** [Yelp Open Dataset (Kaggle)](https://www.kaggle.com/datasets/yelp-dataset/yelp-dataset) — ~7M reviews, ~5 GB of text
+- **Dataset:** [Yelp Open Dataset (Kaggle)](https://www.kaggle.com/datasets/yelp-dataset/yelp-dataset) by Yelp Inc. (academic, non-commercial use under the Yelp Dataset User Agreement) — ~7M reviews, ~5 GB of text
 - **Labels:** 4–5 stars → Positive (1), 1–2 stars → Negative (0), 3 stars removed
 - **Environment:** Google Colab + Google Drive
 
-## Project Phases
+## Project Status: complete ✅
 
-| Phase | Deliverable | Status |
-|---|---|---|
-| 1. Proposal & Dataset | [`PROPOSAL.md`](PROPOSAL.md), `01_data_preparation.ipynb` | ✅ Done |
-| 2. Data Cleaning & Spark Processing | `02_spark_processing.ipynb` | ✅ Done |
-| 3. EDA & Machine Learning | EDA: `02_eda_preprocessing.ipynb` · Modeling: [`03_modeling.ipynb`](03_modeling.ipynb) | ✅ Done |
-| 4. Interactive Dashboard (Streamlit) | Data: `04_dashboard_data.ipynb` · App: [`dashboard/`](dashboard/) · LLM comparison: `05_llm_comparison.ipynb` · Deploy: [`DEPLOYMENT.md`](DEPLOYMENT.md) · [Live demo](https://yelp-sentiment-spark.streamlit.app/) | ✅ Done (deployed) |
-| 5. Report & Presentation | Final report + slides | ⏳ Next |
+All five phases are done. Final submission: [`v1.0`](https://github.com/Abo0wael/yelp-sentiment-spark/releases/tag/v1.0).
+
+- 🔗 **Live demo:** https://yelp-sentiment-spark.streamlit.app/
+- 🎬 **Demo video:** [`docs/demo/demo.mp4`](docs/demo/demo.mp4) (~90 s walkthrough of the live dashboard)
+- 📄 **Final report:** [`docs/report/Yelp_Sentiment_Final_Report.pdf`](docs/report/Yelp_Sentiment_Final_Report.pdf) (Word version in the same folder)
+
+| Phase | What was delivered | Files | Status |
+|---|---|---|---|
+| 1. Proposal & Dataset | Yelp JSON loaded with Spark (explicit schema), cleaned and labelled: 6,990,280 → 6,298,179 reviews | [`PROPOSAL.md`](PROPOSAL.md), `01_data_preparation.ipynb` | ✅ Done |
+| 2. Data Cleaning & Spark Processing | Data-quality checks, joins (`left_anti` + broadcast), Spark SQL = DataFrame API (4 / 4), window `RANK`, NLP pipeline | `02_spark_processing.ipynb` | ✅ Done |
+| 3. EDA & Machine Learning | EDA charts; TF-IDF + Logistic Regression: 96.85% accuracy, F1 0.9687, ROC-AUC 0.9926 on 252,326 test reviews | `02_eda_preprocessing.ipynb`, [`03_modeling.ipynb`](03_modeling.ipynb) | ✅ Done |
+| 4. Interactive Dashboard (Streamlit) | Deployed dashboard with KPIs, filters, live classifier, multilingual input; Spark model vs LLM comparison | `04_dashboard_data.ipynb`, [`dashboard/`](dashboard/), `05_llm_comparison.ipynb`, [`DEPLOYMENT.md`](DEPLOYMENT.md) | ✅ Done (deployed) |
+| 5. Report & Presentation | Final report (PDF + Word), presentation slides, demo video | [`docs/report/`](docs/report/), [`docs/demo/`](docs/demo/) | ✅ Done |
 
 ## Phase 1 Results
 
@@ -172,7 +178,7 @@ Word pairs (*italic*) together with the negation words kept in Phase 2 let the m
 - **Interpretation:** strongest words / pairs from the Logistic Regression coefficients, error analysis, `predict_sentiment(text)` demo.
 - **Outputs:** end-to-end model `models/sentiment_model` and `dashboard_data/model_metrics`, `model_confusion`, `model_top_terms` for the Phase 4 dashboard.
 
-## Phase 3 EDA: early results (`02_eda_preprocessing.ipynb`) — In Progress
+## Phase 3 EDA Results (`02_eda_preprocessing.ipynb`)
 
 ### Task 1: Star & Sentiment Distribution
 - **Star Counts:**
@@ -254,8 +260,8 @@ Same 200 reviews from the Phase 3 test set; one fixed LLM (`openai/gpt-oss-20b`,
 |---|---|---|
 | Accuracy / weighted F1 | 96.5% / 0.9651 | 99.5% / 0.9950 |
 | Negative recall | 0.9455 | 0.9818 |
-| Time per review | ≈ 10–20 ms (batch, laptop) | ≈ 477 ms (one API call) |
-| All 6.3M reviews | ≈ 23 hours sequential on one laptop; free, private | ≈ 35 days sequential; ≈ $337 on a paid plan (≈ 40 years on the free plan) |
+| Time per review | 9.6 ms (batch, 2-core laptop) | 477 ms (one API call) — about 50× slower |
+| All 6.3M reviews | ≈ 17 hours on one laptop; free, private | ≈ 35 days sequential; ≈ $337 on a paid plan (≈ 40 years on the free plan) |
 | Franco-Arabic (10 handmade reviews) | cannot read | 10 / 10 correct (dashboard model `gpt-oss-120b`) |
 
 - **What it means:** the LLM is more accurate on single difficult reviews, but the Spark model is the right tool at Big Data scale: fast, free, private, explainable.
