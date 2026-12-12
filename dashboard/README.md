@@ -105,7 +105,7 @@ In the **Spark Model** mode a review can be written in any language: **Groq LLM 
 python -m pip install -r dashboard/requirements-dev.txt
 python -m pytest dashboard/tests -v                 # 95 tests: data, language hints, Spark, parity, LLM (+ mocked fallback), translator (mocked)
 python -m playwright install chromium               # once
-python dashboard/tests/ui_check.py                  # every page and chip, 1440 px + 768 px, screenshots in docs/screenshots/
+python dashboard/tests/ui_check.py                  # every page and chip, 1440 px + 768 px, screenshots in docs/screenshots/_scratch/
 ```
 
 How the tests behave on other machines:

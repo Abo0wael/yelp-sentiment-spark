@@ -5,7 +5,7 @@ End-to-end UI check of the dashboard with a headless browser (Playwright + Chrom
   2. opens every page at 1440 px, moves the Overview filters,
   3. runs every example chip in all three Try It modes,
   4. repeats the four pages at 768 px (narrow screen),
-  5. saves screenshots to docs/screenshots/,
+  5. saves screenshots to docs/screenshots/_scratch/ (git-ignored; the README screenshots are never touched),
   6. fails on a Python exception box, a failure card, or a traceback in the server log.
 
 The browser asks for reduced motion: the pages are scroll-animated, and with reduced motion the
@@ -25,7 +25,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 REPO = Path(__file__).resolve().parents[2]
-SHOTS = REPO / "docs" / "screenshots"
+SHOTS = REPO / "docs" / "screenshots" / "_scratch"
 PORT = 8599
 URL = f"http://localhost:{PORT}"
 PAGES = {"overview": "", "model_results": "model-results", "try_it": "try-it", "about": "about"}
@@ -85,7 +85,7 @@ def shot(page, name, width=1440):
     page.wait_for_timeout(900)
     page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
     page.set_viewport_size({"width": width, "height": 900})
-    print("  saved", f"docs/screenshots/{name}.png")
+    print("  saved", f"docs/screenshots/_scratch/{name}.png")
 
 
 def main():
@@ -166,7 +166,7 @@ def main():
     # On Windows, asyncio logs a harmless ConnectionResetError (10054) when the browser disconnects.
     real = [block for block in log.split("Traceback")[1:] if "ConnectionResetError" not in block]
     if real:
-        problems.append(f"{len(real)} traceback(s) in docs/screenshots/server_log.txt")
+        problems.append(f"{len(real)} traceback(s) in docs/screenshots/_scratch/server_log.txt")
 
     print("\nNotes (expected warnings):")
     for note in notes:

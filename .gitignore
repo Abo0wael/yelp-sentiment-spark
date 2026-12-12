@@ -55,3 +55,5 @@ dashboard/assets/data/llm_eval_sample/
 docs/screenshots/*.txt
 # local discussion plan for the presentation (not part of the repo)
 docs/discussion/
+# local UI-check output (dashboard/tests/ui_check.py); README screenshots stay in docs/screenshots/
+docs/screenshots/_scratch/
