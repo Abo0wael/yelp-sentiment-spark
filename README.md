@@ -15,6 +15,7 @@ All five phases are done. Final submission: [`v1.0`](https://github.com/Abo0wael
 - 🔗 **Live demo:** https://yelp-sentiment-spark.streamlit.app/
 - 🎬 **Demo video:** [`docs/demo/demo.mp4`](docs/demo/demo.mp4) (~90 s walkthrough of the live dashboard)
 - 📄 **Final report:** [`docs/report/Yelp_Sentiment_Final_Report.pdf`](docs/report/Yelp_Sentiment_Final_Report.pdf) (Word version in the same folder)
+- 🖥️ **Presentation:** [Canva slides](https://canva.link/6otmbyeqsk2z19c)
 
 | Phase | What was delivered | Files | Status |
 |---|---|---|---|
@@ -22,7 +23,7 @@ All five phases are done. Final submission: [`v1.0`](https://github.com/Abo0wael
 | 2. Data Cleaning & Spark Processing | Data-quality checks, joins (`left_anti` + broadcast), Spark SQL = DataFrame API (4 / 4), window `RANK`, NLP pipeline | `02_spark_processing.ipynb` | ✅ Done |
 | 3. EDA & Machine Learning | EDA charts; TF-IDF + Logistic Regression: 96.85% accuracy, F1 0.9687, ROC-AUC 0.9926 on 252,326 test reviews | `02_eda_preprocessing.ipynb`, [`03_modeling.ipynb`](03_modeling.ipynb) | ✅ Done |
 | 4. Interactive Dashboard (Streamlit) | Deployed dashboard with KPIs, filters, live classifier, multilingual input; Spark model vs LLM comparison | `04_dashboard_data.ipynb`, [`dashboard/`](dashboard/), `05_llm_comparison.ipynb`, [`DEPLOYMENT.md`](DEPLOYMENT.md) | ✅ Done (deployed) |
-| 5. Report & Presentation | Final report (PDF + Word), presentation slides, demo video | [`docs/report/`](docs/report/), [`docs/demo/`](docs/demo/) | ✅ Done |
+| 5. Report & Presentation | Final report (PDF + Word), presentation slides, demo video | [`docs/report/`](docs/report/), [Canva slides](https://canva.link/6otmbyeqsk2z19c), [`docs/demo/`](docs/demo/) | ✅ Done |
 
 ## Phase 1 Results
 
