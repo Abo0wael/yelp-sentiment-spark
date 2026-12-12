@@ -53,3 +53,5 @@ dashboard/assets/data/example_reviews/
 dashboard/assets/data/llm_eval_sample/
 # local run logs of the UI check
 docs/screenshots/*.txt
+# local discussion plan for the presentation (not part of the repo)
+docs/discussion/
